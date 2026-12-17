@@ -31,4 +31,4 @@ function boot() {
 }
 boot();
 // Small read-only handle for scripting and automated checks.
-window.planner = { get state() { return S; }, layout, floorItems, selectedItems, get cam() { return cam; }, fitIssues, renderAll };
+window.planner = { get state() { return S; }, layout, floorItems, selectedItems, get cam() { return cam; }, fitIssues, renderAll, get v3() { return V3; } };

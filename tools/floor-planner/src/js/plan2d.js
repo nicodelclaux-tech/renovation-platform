@@ -291,13 +291,20 @@ function setupPlan() {
   mm.addEventListener('pointerup', () => { mm.onpointermove = null; });
 }
 
+/* Blur a focused inspector field so its pending change commits before the selection moves. */
+function blurInspector() {
+  const a = document.activeElement;
+  if (a && a !== document.body && $('inspector').contains(a)) a.blur();
+}
+
 function onDown(e) {
+  blurInspector();
   const svg = $('plan');
   svg.setPointerCapture(e.pointerId);
   pointers.set(e.pointerId, [e.clientX, e.clientY]);
   if (pointers.size === 2) {
     // pinch / two-finger pan
-    if (drag && drag.kind === 'move' && drag.moved) { restoreDrag(); }
+    if (drag) cancelDrag();
     const [a, b] = [...pointers.values()];
     drag = { kind: 'pinch', d0: Math.hypot(a[0] - b[0], a[1] - b[1]), c0: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], cam0: { ...cam } };
     return;
@@ -325,7 +332,7 @@ function onDown(e) {
   if (hit.note) {
     S.selNote = hit.note; S.sel.clear(); S.selMeasure = null;
     const n = layout().notes.find(n => n.id === hit.note);
-    begin(); drag = { kind: 'note', n, ox: n.x - wx, oy: n.y - wy, sx: e.clientX, sy: e.clientY };
+    begin(); drag = { kind: 'note', n, x0: n.x, y0: n.y, ox: n.x - wx, oy: n.y - wy, sx: e.clientX, sy: e.clientY };
     renderAll(); return;
   }
   if (hit.measure) { S.selMeasure = hit.measure; S.sel.clear(); S.selNote = null; renderAll(); return; }
@@ -345,9 +352,15 @@ function onDown(e) {
   renderAll();
 }
 
-function restoreDrag() {
-  for (const s of drag.start) { s.it.x = s.x; s.it.y = s.y; }
-  H.pending = null;
+/* A second pointer turned the gesture into a pinch: put back what the gesture changed. */
+function cancelDrag() {
+  const k = drag.kind;
+  if (k === 'move') { for (const s of drag.start) { s.it.x = s.x; s.it.y = s.y; } }
+  else if (k === 'rotate' || k === 'resize') Object.assign(drag.it, drag.start);
+  else if (k === 'note') { drag.n.x = drag.x0; drag.n.y = drag.y0; }
+  else return;
+  H.pending = null; drag = null;
+  renderAll();
 }
 
 function onMove(e) {
@@ -427,7 +440,10 @@ function onUp(e) {
   if (k === 'move') { drag.guides = null; if (drag.moved) commit('Move'); else H.pending = null; }
   if (k === 'rotate') commit('Rotate');
   if (k === 'resize') commit('Resize');
-  if (k === 'note') { if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 3) commit('Move note'); else H.pending = null; }
+  if (k === 'note') {
+    if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 3) commit('Move note');
+    else { drag.n.x = drag.x0; drag.n.y = drag.y0; H.pending = null; }
+  }
   drag = null;
   renderAll();
 }

@@ -420,6 +420,7 @@ function setup3dPointer(el) {
   const ray = new THREE.Raycaster(), v = new THREE.Vector2();
   const pick = e => { const r = el.getBoundingClientRect(); v.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(v, V3.camera); };
   el.addEventListener('pointerdown', e => {
+    blurInspector();
     if (V3.walk) { V3.look = { x: e.clientX, y: e.clientY }; el.setPointerCapture(e.pointerId); return; }
     if (e.button !== 0) return;
     pick(e);
@@ -427,8 +428,8 @@ function setup3dPointer(el) {
     if (!hit) { V3.downAt = [e.clientX, e.clientY]; return; }
     let o = hit.object; while (o && !o.userData.id) o = o.parent;
     const it = layout().items.find(i => i.id === o.userData.id); if (!it) return;
+    if (it.f !== S.view.floor) setFloor(it.f); // also rebuilds the building for the new floor
     S.sel.clear(); S.sel.add(it.id); S.selNote = null; S.selMeasure = null;
-    if (it.f !== S.view.floor) { S.view.floor = it.f; }
     renderAll();
     if (it.locked) return;
     V3.controls.enabled = false; el.setPointerCapture(e.pointerId);

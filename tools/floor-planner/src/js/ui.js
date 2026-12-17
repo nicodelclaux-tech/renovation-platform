@@ -58,6 +58,12 @@ function setFloor(i) {
   if (V3.ready && V3.visible && V3.scope === 'floor') setTimeout(frame3d, 0);
   $('wallColor').value = (S.project.settings.walls || {})[PLAN[i].id] || '#efebe4';
 }
+/* After undo/redo replaced the project: settings outside the plan (wall colours) may differ. */
+function afterHistory() {
+  $('wallColor').value = (S.project.settings.walls || {})[PLAN[S.view.floor].id] || '#efebe4';
+  MATS.clear();
+  if (V3.ready) mark3d(true);
+}
 function setMode(m) {
   S.view.mode = m;
   for (const b of document.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === m));
@@ -125,21 +131,54 @@ function addItem(ref, x, y) {
   if (innerWidth <= 980) $('app').classList.remove('show-left');
 }
 
-/* ---------- inspector ---------- */
+/* ---------- inspector ----------
+ * The panel records what it was rendered for (data-panel, data-target) and every handler
+ * resolves its target from that, never from the selection at event time. While the target is
+ * unchanged the existing DOM is patched in place, so focus is kept and a click that straddles
+ * a re-render (mousedown, blur → change → render, mouseup) still lands on the same button. */
 let inspKey = '';
 function renderInspector() {
   const el = $('inspector'), sel = selectedItems();
   const note = S.selNote && layout().notes.find(n => n.id === S.selNote);
   const meas = S.selMeasure && layout().measures.find(n => n.id === S.selMeasure);
-  const key = sel.map(i => i.id).join(',') + '|' + (note ? note.id : '') + '|' + (meas ? meas.id : '') + '|' + S.view.floor;
-  const focused = document.activeElement && el.contains(document.activeElement) ? document.activeElement.id : null;
-  if (sel.length === 1) el.innerHTML = itemPanel(sel[0]);
-  else if (sel.length > 1) el.innerHTML = multiPanel(sel);
-  else if (note) el.innerHTML = notePanel(note);
-  else if (meas) el.innerHTML = measurePanel(meas);
-  else el.innerHTML = floorPanel();
-  if (focused && key === inspKey && $(focused)) { const f = $(focused); f.focus(); if (f.setSelectionRange && f.type === 'text') { const v = f.value.length; f.setSelectionRange(v, v); } }
-  inspKey = key;
+  const [panel, target, html] =
+    sel.length === 1 ? ['item', sel[0].id, () => itemPanel(sel[0])]
+      : sel.length > 1 ? ['multi', sel.map(i => i.id).join(','), () => multiPanel(sel)]
+        : note ? ['note', note.id, () => notePanel(note)]
+          : meas ? ['measure', meas.id, () => measurePanel(meas)]
+            : ['floor', String(S.view.floor), floorPanel];
+  const key = panel + ':' + target;
+  if (key === inspKey) { const next = document.createElement('div'); next.innerHTML = html(); morphChildren(el, next); }
+  else { el.innerHTML = html(); el.dataset.panel = panel; el.dataset.target = target; inspKey = key; }
+}
+/* Bring cur's subtree in line with next's: same-shaped nodes are updated in place (attributes,
+ * text, form values except on the focused field), anything else is replaced. */
+function morphChildren(cur, next) {
+  const a = [...cur.childNodes], b = [...next.childNodes];
+  for (let i = 0; i < b.length; i++) {
+    const c = a[i], n = b[i];
+    if (!c) cur.append(n);
+    else if (c.nodeType !== n.nodeType || c.nodeName !== n.nodeName) cur.replaceChild(n, c);
+    else if (c.nodeType === 1) morphNode(c, n);
+    else if (c.nodeValue !== n.nodeValue) c.nodeValue = n.nodeValue;
+  }
+  for (let i = b.length; i < a.length; i++) a[i].remove();
+}
+function morphNode(c, n) {
+  const focused = c === document.activeElement;
+  for (const at of [...c.attributes]) if (!n.hasAttribute(at.name)) c.removeAttribute(at.name);
+  for (const at of n.attributes) if (!(focused && at.name === 'value') && c.getAttribute(at.name) !== at.value) c.setAttribute(at.name, at.value);
+  if (c.tagName === 'TEXTAREA') { if (!focused && c.value !== n.value) c.value = n.value; return; }
+  morphChildren(c, n);
+  if ((c.tagName === 'INPUT' || c.tagName === 'SELECT') && !focused && c.value !== n.value) c.value = n.value;
+}
+/* The pieces / note / measurement the inspector panel was rendered for. */
+function inspTarget() {
+  const el = $('inspector'), id = el.dataset.target || '', panel = el.dataset.panel;
+  if (panel === 'item' || panel === 'multi') { const ids = new Set(id.split(',')); return { panel, items: layout().items.filter(i => ids.has(i.id)) }; }
+  if (panel === 'note') return { panel, note: layout().notes.find(n => n.id === id), items: [] };
+  if (panel === 'measure') return { panel, measure: layout().measures.find(m => m.id === id), items: [] };
+  return { panel, items: [] };
 }
 function syncInspectorLive() {
   const it = selectedItems()[0]; if (!it || S.sel.size !== 1) { updateStatus(); return; }
@@ -250,43 +289,46 @@ function floorPanel() {
 /* ---------- inspector events ---------- */
 function bindInspector() {
   const el = $('inspector');
-  const num = (id, fn, label) => {
-    const e = $(id); if (!e) return;
-    const v = parseFloat(e.value); if (!Number.isFinite(v)) return;
-    const it = selectedItems()[0]; if (!it) return;
+  const num = (e, it, fn, label) => {
+    const v = parseFloat(e.value); if (!Number.isFinite(v) || !it) return;
     change(label, () => fn(it, v));
   };
+  // note text: one "Edit note" step per focus session, snapshot taken before the first keystroke
+  let noteSnap = null;
+  const noteCommit = () => { if (noteSnap != null && H.pending === noteSnap) { commit('Edit note'); renderAll(); } noteSnap = null; };
+  el.addEventListener('focusin', e => { if (e.target.id === 'noteText') { begin(); noteSnap = H.pending; } });
+  el.addEventListener('focusout', e => { if (e.target.id === 'noteText') noteCommit(); });
   el.addEventListener('change', e => {
-    const id = e.target.id, it = selectedItems()[0];
-    if (id === 'fW') num(id, (i, v) => { i.w = clamp(v, 5, 1000); i.measured = true; }, 'Resize');
-    else if (id === 'fD') num(id, (i, v) => { i.d = clamp(v, 5, 1000); i.measured = true; }, 'Resize');
-    else if (id === 'fH') num(id, (i, v) => { i.h = clamp(v, 1, 400); }, 'Change height');
-    else if (id === 'fX') num(id, (i, v) => { i.x = v; }, 'Move');
-    else if (id === 'fY') num(id, (i, v) => { i.y = v; }, 'Move');
-    else if (id === 'fRot') num(id, (i, v) => { i.rot = ((v % 360) + 360) % 360; }, 'Rotate');
-    else if (id === 'fFloor' && it) { const f = +e.target.value; change('Move to floor', () => { const l = PLAN[f].labels.find(l => l.dims) || PLAN[f].labels[0]; it.f = f; it.x = l.x; it.y = l.y; }); setFloor(f); S.sel = new Set([it.id]); renderAll(); }
-    else if (id === 'fColor' && it) change('Change colour', () => { it.color = e.target.value; });
-    else if (id === 'fName' && it) change('Rename', () => { const v = e.target.value.trim(); it.name = v && v !== def(it.ref).name ? v : ''; });
-    else if (id === 'fPrice' && it) change('Set price', () => { it.price = e.target.value; });
-    else if (id === 'fLink' && it) change('Set link', () => { it.link = e.target.value.trim(); });
-    else if (id === 'fNotes' && it) change('Edit notes', () => { it.notes = e.target.value; });
-    else if (id === 'noteText') { const n = layout().notes.find(n => n.id === S.selNote); if (n) change('Edit note', () => { n.text = e.target.value; }); }
+    const t = e.target, id = t.id, T = inspTarget(), it = T.panel === 'item' ? T.items[0] : null;
+    if (id === 'fW') num(t, it, (i, v) => { i.w = clamp(v, 5, 1000); i.measured = true; }, 'Resize');
+    else if (id === 'fD') num(t, it, (i, v) => { i.d = clamp(v, 5, 1000); i.measured = true; }, 'Resize');
+    else if (id === 'fH') num(t, it, (i, v) => { i.h = clamp(v, 1, 400); }, 'Change height');
+    else if (id === 'fX') num(t, it, (i, v) => { i.x = v; }, 'Move');
+    else if (id === 'fY') num(t, it, (i, v) => { i.y = v; }, 'Move');
+    else if (id === 'fRot') num(t, it, (i, v) => { i.rot = ((v % 360) + 360) % 360; }, 'Rotate');
+    else if (id === 'fFloor' && it) { const f = +t.value; change('Move to floor', () => { const l = PLAN[f].labels.find(l => l.dims) || PLAN[f].labels[0]; it.f = f; it.x = l.x; it.y = l.y; }); setFloor(f); S.sel = new Set([it.id]); renderAll(); }
+    else if (id === 'fColor' && it) change('Change colour', () => { it.color = t.value; });
+    else if (id === 'fName' && it) change('Rename', () => { const v = t.value.trim(); it.name = v && v !== def(it.ref).name ? v : ''; });
+    else if (id === 'fPrice' && it) change('Set price', () => { it.price = t.value; });
+    else if (id === 'fLink' && it) change('Set link', () => { it.link = t.value.trim(); });
+    else if (id === 'fNotes' && it) change('Edit notes', () => { it.notes = t.value; });
+    else if (id === 'noteText' && T.note) { T.note.text = t.value; noteCommit(); }
   });
   el.addEventListener('input', e => {
-    if (e.target.id === 'noteText') { const n = layout().notes.find(n => n.id === S.selNote); if (n) { n.text = e.target.value; save(); } }
+    if (e.target.id === 'noteText') { const n = inspTarget().note; if (n) { n.text = e.target.value; save(); } }
   });
   el.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur(); });
   el.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    const sel = selectedItems();
+    const T = inspTarget(), sel = T.items;
     if (b.dataset.color) change('Change colour', () => sel.forEach(i => { i.color = b.dataset.color; }));
     else if (b.dataset.status) change('Set status', () => sel.forEach(i => { i.status = b.dataset.status; }));
-    else if (b.dataset.kind) { const n = layout().notes.find(n => n.id === S.selNote); if (n) change('Change note type', () => { n.kind = b.dataset.kind; }); }
+    else if (b.dataset.kind) { const n = T.note; if (n) change('Change note type', () => { n.kind = b.dataset.kind; }); }
     else if (b.dataset.pick) { const it = layout().items.find(i => i.id === b.dataset.pick); if (it) { if (it.f !== S.view.floor) setFloor(it.f); S.sel = new Set([it.id]); focusItem(it); renderAll(); } }
     else if (b.dataset.notePick) { S.selNote = b.dataset.notePick; S.sel.clear(); renderAll(); }
     else if (b.dataset.align) alignSel(b.dataset.align);
     else if (b.dataset.dist) distributeSel(b.dataset.dist);
-    else if (b.dataset.act) action(b.dataset.act);
+    else if (b.dataset.act) action(b.dataset.act, T);
   });
 }
 function focusItem(it) {
@@ -294,15 +336,17 @@ function focusItem(it) {
   if (it.x < cam.x || it.x > cam.x + vx || it.y < cam.y || it.y > cam.y + vy) { cam.x = it.x - vx / 2; cam.y = it.y - vy / 2; applyCam(); }
 }
 
-function action(a) {
-  const sel = selectedItems().filter(i => a === 'lock' || a === 'del' || !i.locked);
+/* T: the inspector target (inspTarget()) when the action comes from the panel, else the selection. */
+function action(a, T) {
+  const sel = (T ? T.items : selectedItems()).filter(i => a === 'lock' || a === 'del' || !i.locked);
+  const noteId = T ? T.note && T.note.id : S.selNote, measureId = T ? T.measure && T.measure.id : S.selMeasure;
   if (a === 'rotR' || a === 'rotL') { if (sel.length) change('Rotate', () => sel.forEach(i => { i.rot = ((Math.round(i.rot / 90) * 90 + (a === 'rotR' ? 90 : -90)) % 360 + 360) % 360; })); }
   else if (a === 'dup') duplicateSel();
   else if (a === 'del') deleteSel();
   else if (a === 'lock') { const lock = !sel.every(i => i.locked); change(lock ? 'Lock' : 'Unlock', () => sel.forEach(i => { i.locked = lock; })); }
   else if (a === 'reset') change('Reset size', () => sel.forEach(i => { const D = def(i.ref); i.w = D.w; i.d = D.d; i.h = D.h; i.measured = false; }));
-  else if (a === 'delNote') change('Delete note', () => { layout().notes = layout().notes.filter(n => n.id !== S.selNote); S.selNote = null; });
-  else if (a === 'delMeasure') change('Delete measurement', () => { layout().measures = layout().measures.filter(n => n.id !== S.selMeasure); S.selMeasure = null; });
+  else if (a === 'delNote' && noteId) change('Delete note', () => { layout().notes = layout().notes.filter(n => n.id !== noteId); if (S.selNote === noteId) S.selNote = null; });
+  else if (a === 'delMeasure' && measureId) change('Delete measurement', () => { layout().measures = layout().measures.filter(n => n.id !== measureId); if (S.selMeasure === measureId) S.selMeasure = null; });
 }
 function duplicateSel(offset = 25) {
   const sel = selectedItems(); if (!sel.length) return;
@@ -534,8 +578,8 @@ function bindKeys() {
     if (arrows) {
       const sel = selectedItems().filter(i => !i.locked); if (!sel.length) { const st = 60 / cam.s; cam.x += arrows[0] * st; cam.y += arrows[1] * st; applyCam(); renderDynamic(); e.preventDefault(); return; }
       e.preventDefault(); const st = e.shiftKey ? 10 : 1;
-      if (!H.pending) begin(); sel.forEach(i => { i.x = round1(i.x + arrows[0] * st); i.y = round1(i.y + arrows[1] * st); });
-      clearTimeout(bindKeys.t); bindKeys.t = setTimeout(() => commit('Nudge'), 400);
+      if (!H.nudge) begin(); sel.forEach(i => { i.x = round1(i.x + arrows[0] * st); i.y = round1(i.y + arrows[1] * st); });
+      clearTimeout(H.nudge); H.nudge = setTimeout(flushNudge, 400);
       renderItems(); renderDynamic(); syncInspectorLive(); if (V3.ready) mark3d(false); return;
     }
     const map = { v: () => setTool('select'), h: () => setTool('pan'), m: () => setTool('measure'), n: () => setTool('note'), g: () => setToggle('grid'), s: () => setToggle('snap'), c: () => setToggle('clearances'), d: () => setToggle('dims'), l: () => setToggle('labels'), o: () => setToggle('underlay'), r: () => action(e.shiftKey ? 'rotL' : 'rotR'), k: () => action('lock'), '0': fitView, '=': () => zoomAt(1.25, svgW / 2, svgH / 2), '+': () => zoomAt(1.25, svgW / 2, svgH / 2), '-': () => zoomAt(0.8, svgW / 2, svgH / 2) };
@@ -587,8 +631,14 @@ function bindUI() {
   $('cutawayBtn').onclick = () => { V3.cutaway = !V3.cutaway; $('cutawayBtn').setAttribute('aria-pressed', String(V3.cutaway)); mark3d(true); };
   $('walkBtn').onclick = () => setWalk(!V3.walk);
   $('frameBtn').onclick = () => { if (V3.walk) setWalk(false); frame3d(); };
-  $('wallColor').oninput = e => { S.project.settings.walls[PLAN[S.view.floor].id] = e.target.value; MATS.clear(); mark3d(true); };
-  $('wallColor').onchange = () => save();
+  // one undo step per picker session: snapshot when it is opened, record when it is closed
+  const wall = $('wallColor');
+  let wallSnap = null;
+  const wallBegin = () => { if (wallSnap == null || H.pending !== wallSnap) { begin(); wallSnap = H.pending; } };
+  const wallCommit = () => { if (wallSnap != null && H.pending === wallSnap) commit('Wall colour'); wallSnap = null; };
+  wall.addEventListener('pointerdown', wallBegin); wall.addEventListener('focus', wallBegin);
+  wall.oninput = e => { wallBegin(); S.project.settings.walls[PLAN[S.view.floor].id] = e.target.value; MATS.clear(); mark3d(true); };
+  wall.onchange = wallCommit; wall.addEventListener('blur', wallCommit);
 
   bindInspector(); bindLayoutMenu(); bindModal(); bindKeys();
   for (const b of document.querySelectorAll('[data-toggle]')) b.setAttribute('aria-pressed', String(!!S.view[b.dataset.toggle]));

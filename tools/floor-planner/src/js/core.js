@@ -259,9 +259,15 @@ function flushSave() {
 }
 
 /* ---------- undo / redo ---------- */
-const H = { undo: [], redo: [], pending: null };
+const H = { undo: [], redo: [], pending: null, nudge: 0 };
 function snapshot() { return JSON.stringify(S.project); }
-function begin() { H.pending = snapshot(); }
+/* Arrow-key nudges stay open for a moment so a run of presses is one step; close it now. */
+function flushNudge() {
+  if (!H.nudge) return;
+  clearTimeout(H.nudge); H.nudge = 0;
+  commit('Nudge');
+}
+function begin() { flushNudge(); H.pending = snapshot(); }
 function commit(label) {
   if (H.pending == null) return;
   const now = snapshot();
@@ -270,19 +276,27 @@ function commit(label) {
   updateHistoryButtons();
 }
 function change(label, fn) { begin(); fn(); commit(label); renderAll(); }
+function restoreFrom(e, other) {
+  other.push({ s: snapshot(), label: e.label }); S.project = JSON.parse(e.s); pruneSel(); save();
+  afterHistory(); renderAll();
+}
 function undo() {
+  flushNudge();
   const e = H.undo.pop(); if (!e) return;
-  H.redo.push({ s: snapshot(), label: e.label }); S.project = JSON.parse(e.s); pruneSel(); save(); renderAll(); toast('Undid ' + e.label.toLowerCase());
+  restoreFrom(e, H.redo); toast('Undid ' + e.label.toLowerCase());
 }
 function redo() {
+  flushNudge();
   const e = H.redo.pop(); if (!e) return;
-  H.undo.push({ s: snapshot(), label: e.label }); S.project = JSON.parse(e.s); pruneSel(); save(); renderAll(); toast('Redid ' + e.label.toLowerCase());
+  restoreFrom(e, H.undo); toast('Redid ' + e.label.toLowerCase());
 }
 function pruneSel() {
-  const ids = new Set(layout().items.map(i => i.id));
-  for (const id of [...S.sel]) if (!ids.has(id)) S.sel.delete(id);
+  const items = new Map(layout().items.map(i => [i.id, i]));
+  for (const id of [...S.sel]) { const it = items.get(id); if (!it || it.f !== S.view.floor) S.sel.delete(id); }
   if (S.selNote && !layout().notes.some(n => n.id === S.selNote)) S.selNote = null;
   if (S.selMeasure && !layout().measures.some(n => n.id === S.selMeasure)) S.selMeasure = null;
+  const cmp = S.view.compare;
+  if (cmp && (cmp === S.project.active || !S.project.layouts.some(l => l.id === cmp))) S.view.compare = null;
 }
 
 /* ---------- geometry ---------- */
