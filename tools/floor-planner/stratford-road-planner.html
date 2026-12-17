@@ -6330,7 +6330,7 @@ function setToggle(k, v) {
 /* ---------- library ---------- */
 function placedCount(ref) { let n = 0; for (const l of [layout()]) for (const i of l.items) if (i.ref === ref) n++; return n; }
 function renderLibrary() {
-  for (const b of document.querySelectorAll('[data-lib]')) b.setAttribute('aria-selected', String(b.dataset.lib === LIB.tab));
+  for (const b of document.querySelectorAll('[data-lib]')) { b.setAttribute('aria-selected', String(b.dataset.lib === LIB.tab)); b.tabIndex = b.dataset.lib === LIB.tab ? 0 : -1; }
   const chips = LIB.tab === 'mine'
     ? [['all', 'All'], ['unplaced', 'Not placed'], ['check', 'Needs measuring'], ['rugs', 'Rugs']]
     : [['all', 'All'], ...CATEGORIES, ...(S.project.custom.length ? [['custom', 'Custom']] : [])];
@@ -6727,7 +6727,11 @@ function openModal(title, html, cls = '') {
 function closeModal(v) {
   $('modal').hidden = true; $('app').inert = false; syncScrim();
   const o = modalOpener; modalOpener = null;
-  if (o && o.isConnected) o.focus();
+  // an opener that is gone, hidden or now inert (e.g. in a drawer that closed): fall back to the
+  // drawer's toggle on narrow screens, else the plan
+  const usable = el => el && el.isConnected && !el.closest('[inert]') && el.getClientRects().length;
+  if (o && !usable(o)) { const p = o.closest && o.closest('.panel'); const f = p && NARROW.matches ? $(p.id === 'leftPanel' ? 'toggleLeft' : 'toggleRight') : $('plan'); if (usable(f)) f.focus(); }
+  else if (o) o.focus();
   const d = modalDone; modalDone = null; if (d) d(v);
 }
 function trapTab(e) {
@@ -6876,7 +6880,9 @@ async function resetProject() {
 
 /* ---------- keyboard ---------- */
 const CONTROLS = 'button, a, [role=button], [role=tab], [role=menuitem], select, input, textarea, [contenteditable]';
-const CONTROL_KEYS = [' ', 'Enter', 'Delete', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+const ARROW_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+/* Controls that use the arrows themselves; on plain buttons and cards the arrows still move the selection. */
+const ARROW_CONTROLS = 'input, select, textarea, [contenteditable], [role=tab], [role=menuitem]';
 /* Select exactly one piece: the next (dir 1) or previous (-1) on this floor in layout order, wrapping. */
 function cycleSelection(dir) {
   const items = floorItems(); if (!items.length) return;
@@ -6891,7 +6897,15 @@ function bindKeys() {
     const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
     if (!$('modal').hidden) { if (e.key === 'Escape') closeModal(); else if (e.key === 'Tab') trapTab(e); return; }
     if (mod && k === 'k') { e.preventDefault(); paletteDialog(); return; }
-    if (typing) { if (e.key === 'Escape') e.target.blur(); return; }
+    if (typing) {
+      if (e.key === 'Escape') {
+        e.target.blur();
+        // one Escape leaves a field inside an open drawer and closes the drawer
+        const side = NARROW.matches && drawerOpen();
+        if (side && e.target.closest('.panel')) { setDrawer(null); $(side === 'left' ? 'toggleLeft' : 'toggleRight').focus(); }
+      }
+      return;
+    }
     if (V3.walk && V3.visible) {
       if (e.key === 'Escape') { setWalk(false); return; }
       V3.keys.add(k === 'shift' ? 'shift' : k); if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault(); return;
@@ -6903,8 +6917,9 @@ function bindKeys() {
     if (mod && k === 'c') { const sel = selectedItems(); if (sel.length) { S.clipboard = JSON.stringify(sel); toast(`Copied ${sel.length} ${sel.length === 1 ? 'piece' : 'pieces'}`); } return; }
     if (mod && k === 'v') { if (S.clipboard) { const src = JSON.parse(S.clipboard); change('Paste', () => { const [cx, cy] = viewCentre(); const ax = src.reduce((a, i) => a + i.x, 0) / src.length, ay = src.reduce((a, i) => a + i.y, 0) / src.length; const c = src.map(i => ({ ...i, id: uid('i'), f: S.view.floor, x: round1(i.x - ax + cx), y: round1(i.y - ay + cy) })); layout().items.push(...c); S.sel = new Set(c.map(i => i.id)); }); } return; }
     if (mod) return;
-    // keys a focused control handles itself (arrows and Delete act on the plan only from the plan or body)
-    if (CONTROL_KEYS.includes(e.key) && e.target.closest && e.target.closest(CONTROLS)) return;
+    // keys a focused control handles itself; Delete is left only to text fields (the typing check above)
+    if ((e.key === ' ' || e.key === 'Enter') && e.target.closest && e.target.closest(CONTROLS)) return;
+    if (ARROW_KEYS.includes(e.key) && e.target.closest && e.target.closest(ARROW_CONTROLS)) return;
     if (e.key === ' ') { spaceDown = true; $('plan').classList.add('panning'); e.preventDefault(); return; }
     if (e.key === 'Escape' && !$('layoutMenu').hidden) { toggleMenu(false, true); return; }
     if (e.key === 'Escape' && NARROW.matches && drawerOpen()) { const t = $(drawerOpen() === 'left' ? 'toggleLeft' : 'toggleRight'); setDrawer(null); t.focus(); return; }
@@ -6960,6 +6975,14 @@ function bindUI() {
 
   // library
   for (const b of document.querySelectorAll('[data-lib]')) b.onclick = () => { LIB.tab = b.dataset.lib; renderLibrary(); };
+  // tablist keys (roving tabindex): Left/Right wrap, Home/End jump; the tab moved to is activated
+  document.querySelector('.ptabs').addEventListener('keydown', e => {
+    const tabs = [...document.querySelectorAll('[data-lib]')], i = tabs.indexOf(e.target);
+    const j = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+    if (i < 0 || j == null) return;
+    e.preventDefault();
+    const t = tabs[(j + tabs.length) % tabs.length]; LIB.tab = t.dataset.lib; renderLibrary(); t.focus();
+  });
   $('libSearch').oninput = e => { LIB.q = e.target.value; renderLibrary(); };
   $('libChips').onclick = e => { const c = e.target.closest('[data-chip]'); if (!c) return; if (LIB.tab === 'mine') LIB.filter = c.dataset.chip; else LIB.cat = c.dataset.chip; renderLibrary(); };
   const list = $('libList');
@@ -6969,9 +6992,8 @@ function bindUI() {
   let lost = null;
   list.addEventListener('pointerdown', e => { const c = e.target.closest('[data-ref]'); lost = null; blurInspector(); if (c && !c.isConnected) lost = c.dataset.ref; });
   // after a pointer add, the plan takes focus so arrows and Delete act on the new piece
-  const toPlan = () => { if (!$('planPane').hidden) $('plan').focus({ preventScroll: true }); };
-  list.addEventListener('pointerup', () => { const ref = lost; lost = null; if (ref) { addItem(ref); toPlan(); } });
-  list.addEventListener('click', e => { const c = e.target.closest('[data-ref]'); if (c) { addItem(c.dataset.ref); if (e.detail) toPlan(); } });
+  list.addEventListener('pointerup', () => { const ref = lost; lost = null; if (ref) addItem(ref); });
+  list.addEventListener('click', e => { const c = e.target.closest('[data-ref]'); if (c) addItem(c.dataset.ref); });
   list.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.ref) { e.preventDefault(); addItem(e.target.dataset.ref); } });
 
   // 3D toolbar

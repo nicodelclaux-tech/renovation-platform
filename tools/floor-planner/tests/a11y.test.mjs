@@ -29,13 +29,24 @@ export async function spaceActivatesFocusedButton() {
   await page.keyboard.press('Space');
   assert.equal(await page.evaluate(() => planner.state.view.grid), !g0, 'Space on Grid toggles the grid');
   assert.equal(await page.getAttribute('[data-toggle="grid"]', 'aria-pressed'), String(!g0), 'aria-pressed follows');
-  // arrows and Delete belong to the focused control, not to the selection
+  // on a plain button the arrows and Delete still act on the selection
   const id = await page.evaluate(() => { const it = planner.floorItems()[0]; planner.state.sel = new Set([it.id]); planner.renderAll(); return it.id; });
-  const x0 = await page.evaluate(id => planner.layout().items.find(i => i.id === id).x, id);
+  const xOf = () => page.evaluate(id => { const it = planner.layout().items.find(i => i.id === id); return it ? it.x : null; }, id);
+  const x0 = await xOf();
   await page.focus('[data-toggle="grid"]');
   await page.keyboard.press('ArrowRight');
+  assert.equal(await xOf(), x0 + 1, 'ArrowRight on a button nudges the piece');
+  // on a tab and a menu item the arrows belong to the control
+  await page.focus('[data-lib="mine"]');
+  await page.keyboard.press('ArrowDown');
+  assert.equal(await xOf(), x0 + 1, 'ArrowDown on a tab does not nudge');
+  await page.click('#layoutBtn');
+  await page.keyboard.press('ArrowRight'); await page.keyboard.press('ArrowDown');
+  assert.equal(await xOf(), x0 + 1, 'arrows on a menu item do not nudge');
+  await page.keyboard.press('Escape');
+  await page.focus('[data-toggle="grid"]');
   await page.keyboard.press('Delete');
-  assert.equal(await page.evaluate(id => { const it = planner.layout().items.find(i => i.id === id); return it ? it.x : null; }, id), x0, 'piece neither nudged nor deleted');
+  assert.equal(await xOf(), null, 'Delete on a button removes the piece');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
@@ -150,6 +161,57 @@ export async function drawersCloseWithEscapeScrimAndButton() {
   await page.click('#toggleRight');
   await page.click('#rightPanel [data-close-drawer]');
   assert.equal((await state()).right, false, 'details close button closes it');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+export async function libraryTabsUseArrowKeys() {
+  const { page, errors } = await open();
+  const tabs = () => page.evaluate(() => [...document.querySelectorAll('[data-lib]')].map(b => `${b.dataset.lib}:${b.getAttribute('aria-selected')}:${b.tabIndex}`).join());
+  assert.equal(await tabs(), 'mine:true:0,catalogue:false:-1', 'roving tabindex at start');
+  await page.focus('[data-lib="mine"]');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await tabs(), 'mine:false:-1,catalogue:true:0', 'ArrowRight activates the next tab');
+  assert.equal(await active(page), 'BUTTON', 'focus on a tab');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.lib), 'catalogue', 'focus moved with it');
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.lib), 'mine', 'wraps round');
+  await page.keyboard.press('End');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.lib), 'catalogue', 'End');
+  await page.keyboard.press('Home');
+  assert.equal(await tabs(), 'mine:true:0,catalogue:false:-1', 'Home activates the first tab');
+  await page.keyboard.press('ArrowLeft');
+  assert.equal(await page.evaluate(() => document.querySelector('[data-lib="catalogue"]').getAttribute('aria-selected')), 'true', 'ArrowLeft wraps to the last tab');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+export async function mouseAddThenArrowsNudge() {
+  const { page, errors } = await open();
+  await page.click('[data-lib="catalogue"]');
+  await page.click('.card[data-ref="armchair"]');
+  assert.equal(await page.evaluate(() => document.activeElement.dataset.ref), 'armchair', 'focus stays on the card');
+  const x0 = await page.evaluate(() => planner.selectedItems()[0].x);
+  await page.keyboard.press('ArrowRight');
+  assert.equal(await page.evaluate(() => planner.selectedItems()[0].x), x0 + 1, 'arrow nudges the new piece');
+  const n = await page.evaluate(() => planner.floorItems().length);
+  await page.keyboard.press('Delete');
+  assert.equal(await page.evaluate(() => planner.floorItems().length), n - 1, 'Delete removes it');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+export async function drawerSearchEscapeAndOpenerFallback() {
+  const { page, errors } = await open({ viewport: { width: 768, height: 1024 } });
+  await page.click('#toggleLeft');
+  await page.click('#libSearch');
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => document.getElementById('app').classList.contains('show-left')), false, 'one Escape leaves the field and closes the drawer');
+  assert.equal(await active(page), 'toggleLeft', 'focus on the toggle');
+  // the opener sits in a drawer that closed while the dialog was open
+  await page.click('#toggleLeft');
+  await page.click('#customBtn');
+  await page.evaluate(() => document.getElementById('app').classList.remove('show-left'));
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => document.getElementById('leftPanel').inert), true, 'drawer closed and inert');
+  assert.equal(await active(page), 'toggleLeft', 'focus falls back to the drawer toggle');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
