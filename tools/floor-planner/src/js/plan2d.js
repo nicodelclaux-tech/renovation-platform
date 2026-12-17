@@ -45,7 +45,7 @@ function planDefs(p) {
 function floorMarkup(F, opts = {}) {
   let s = `<rect class="paper" x="-2000" y="-2000" width="${F.w + 4000}" height="${F.h + 4000}"/>`;
   for (const a of F.areas) s += `<path class="a-${a.k}" d="${flatPath(a.p)}"/>`;
-  if (opts.underlay) s += `<image href="${UNDERLAY[F.id]}" x="0" y="0" width="${F.w}" height="${F.h}" opacity="${opts.underlayOpacity}" style="mix-blend-mode:multiply" preserveAspectRatio="none"/>`;
+  if (opts.underlay) s += `<image href="${esc(UNDERLAY[F.id])}" x="0" y="0" width="${F.w}" height="${F.h}" opacity="${Number(opts.underlayOpacity)}" style="mix-blend-mode:multiply" preserveAspectRatio="none"/>`;
   if (opts.grid) s += `<rect x="0" y="0" width="${F.w}" height="${F.h}" fill="url(#${opts.coarse ? 'pGridL' : 'pGridM'})" pointer-events="none"/>`;
   s += `<g class="fixg">${F.fixtures.map(p => `<path class="fix" d="${flatPath(p)}"/>`).join('')}</g>`;
   s += `<path class="detail" fill-rule="evenodd" d="${F.detail.map(flatPath).join('')}"/>`;
@@ -65,8 +65,8 @@ function itemMarkup(it, o = {}) {
   const D = def(it.ref);
   const body = iconMarkup(D.shape, it.w, it.d, it.color || D.color, D.extra);
   return `<g class="item${esc(o.cls || '')}" data-id="${esc(it.id)}" transform="translate(${Number(round1(it.x))} ${Number(round1(it.y))}) rotate(${Number(round1(it.rot))})">` +
-    `<rect class="hit" x="${-it.w / 2}" y="${-it.d / 2}" width="${it.w}" height="${it.d}" fill="transparent"/>${body}` +
-    (o.cls && o.cls.includes('bad') ? `<rect class="badframe" x="${-it.w / 2 - 1}" y="${-it.d / 2 - 1}" width="${it.w + 2}" height="${it.d + 2}" fill="none" vector-effect="non-scaling-stroke"/>` : '') + '</g>';
+    `<rect class="hit" x="${-Number(it.w) / 2}" y="${-Number(it.d) / 2}" width="${Number(it.w)}" height="${Number(it.d)}" fill="transparent"/>${body}` +
+    (o.cls && o.cls.includes('bad') ? `<rect class="badframe" x="${-Number(it.w) / 2 - 1}" y="${-Number(it.d) / 2 - 1}" width="${Number(it.w) + 2}" height="${Number(it.d) + 2}" fill="none" vector-effect="non-scaling-stroke"/>` : '') + '</g>';
 }
 
 /* ---------- camera ---------- */
@@ -135,7 +135,7 @@ function renderClearances() {
   for (const it of floorItems()) {
     const c = clearanceCheck(it); if (!c) continue;
     const show = S.sel.has(it.id) || !c.ok; if (!show) continue;
-    s += `<g transform="translate(${Number(it.x)} ${Number(it.y)}) rotate(${Number(it.rot)})"><rect x="${-it.w / 2}" y="${it.d / 2}" width="${it.w}" height="${c.need}" fill="url(#${c.ok ? 'hatchClear' : 'hatchBad'})" stroke="${c.ok ? '#3c8dbc' : '#e5484d'}" stroke-dasharray="4 3" stroke-width="1" vector-effect="non-scaling-stroke"/></g>`;
+    s += `<g transform="translate(${Number(it.x)} ${Number(it.y)}) rotate(${Number(it.rot)})"><rect x="${-Number(it.w) / 2}" y="${Number(it.d) / 2}" width="${Number(it.w)}" height="${Number(c.need)}" fill="url(#${c.ok ? 'hatchClear' : 'hatchBad'})" stroke="${c.ok ? '#3c8dbc' : '#e5484d'}" stroke-dasharray="4 3" stroke-width="1" vector-effect="non-scaling-stroke"/></g>`;
   }
   $('lyClear').innerHTML = s;
 }
@@ -167,7 +167,7 @@ function renderDynamic() {
     const name = itemName(it), max = Math.max(it.w, it.d) * cam.s / 6.2;
     const t = name.length > max ? name.slice(0, Math.max(3, max - 1)) + '…' : name;
     const c = it.color || def(it.ref).color, light = luma(c) > 0.55;
-    lab += `<text class="il" x="${Number(it.x)}" y="${it.y + 3 * k}" style="font-size:${10.5 * k}px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)'};stroke-width:${2.4 * k}px">${esc(t)}</text>`;
+    lab += `<text class="il" x="${Number(it.x)}" y="${Number(it.y) + 3 * k}" style="font-size:${10.5 * k}px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)'};stroke-width:${2.4 * k}px">${esc(t)}</text>`;
   }
   $('lyLabels').innerHTML = lab;
 
@@ -197,12 +197,12 @@ function renderSelectionUI() {
   const k = 1 / cam.s; let s = '';
   const sel = selectedItems();
   for (const it of sel) {
-    s += `<g transform="translate(${Number(it.x)} ${Number(it.y)}) rotate(${Number(it.rot)})"><rect class="selbox" x="${-it.w / 2 - 2 * k}" y="${-it.d / 2 - 2 * k}" width="${it.w + 4 * k}" height="${it.d + 4 * k}" vector-effect="non-scaling-stroke"/>`;
+    s += `<g transform="translate(${Number(it.x)} ${Number(it.y)}) rotate(${Number(it.rot)})"><rect class="selbox" x="${-Number(it.w) / 2 - 2 * k}" y="${-Number(it.d) / 2 - 2 * k}" width="${Number(it.w) + 4 * k}" height="${Number(it.d) + 4 * k}" vector-effect="non-scaling-stroke"/>`;
     if (sel.length === 1 && !it.locked) {
       const hs = 9 * k;
-      s += `<line x1="0" y1="${-it.d / 2}" x2="0" y2="${-it.d / 2 - 26 * k}" class="selbox" vector-effect="non-scaling-stroke"/><circle class="handle rot" data-h="rot" cx="0" cy="${-it.d / 2 - 26 * k}" r="${7 * k}" vector-effect="non-scaling-stroke"/>`;
-      for (const [h, x, y] of [['r', it.w / 2, 0], ['l', -it.w / 2, 0], ['f', 0, it.d / 2], ['b', 0, -it.d / 2]])
-        if (!(h === 'b' && it.d * cam.s < 40))
+      s += `<line x1="0" y1="${-Number(it.d) / 2}" x2="0" y2="${-Number(it.d) / 2 - 26 * k}" class="selbox" vector-effect="non-scaling-stroke"/><circle class="handle rot" data-h="rot" cx="0" cy="${-Number(it.d) / 2 - 26 * k}" r="${7 * k}" vector-effect="non-scaling-stroke"/>`;
+      for (const [h, x, y] of [['r', Number(it.w) / 2, 0], ['l', -Number(it.w) / 2, 0], ['f', 0, Number(it.d) / 2], ['b', 0, -Number(it.d) / 2]])
+        if (!(h === 'b' && Number(it.d) * cam.s < 40))
           s += `<rect class="handle" data-h="${h}" x="${x - hs / 2}" y="${y - hs / 2}" width="${hs}" height="${hs}" rx="${2 * k}" vector-effect="non-scaling-stroke"/>`;
     }
     if (it.locked) s += `<text x="0" y="${4 * k}" text-anchor="middle" style="font-size:${13 * k}px" class="lockmark">locked</text>`;

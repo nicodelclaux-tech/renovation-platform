@@ -102,7 +102,7 @@ function renderLibrary() {
     const src = d.own && SOURCE_INFO[d.q] ? `<span class="badge ${esc(SOURCE_INFO[d.q][0])}">${esc(SOURCE_INFO[d.q][1])}</span>` : '';
     return `<div class="card${left === 0 ? ' dim' : ''}" draggable="true" data-ref="${esc(d.id)}" tabindex="0" role="button" aria-label="Add ${esc(d.name)}">` +
       `<div class="thumb">${iconThumb(d)}</div><div><div class="cname">${esc(d.name)}</div><div class="cmeta">${Number(d.w)} × ${Number(d.d)} cm ${src}</div></div>` +
-      (d.own ? `<span class="qty${left ? '' : ' zero'}" title="${Math.max(0, left)} of ${d.qty} not yet placed in this layout">${Math.max(0, left)} left</span>` : '') + '</div>';
+      (d.own ? `<span class="qty${left ? '' : ' zero'}" title="${Math.max(0, left)} of ${Number(d.qty)} not yet placed in this layout">${Math.max(0, left)} left</span>` : '') + '</div>';
   };
   let html = '';
   if (!defs.length) html = `<div class="empty">Nothing matches “${esc(LIB.q)}”.</div>`;
@@ -163,7 +163,7 @@ function itemPanel(it) {
   const g = v => v === Infinity || v > 600 ? '–' : Math.round(v) + ' cm';
   return `<div class="ihead"><div class="thumb">${iconThumb({ ...D, w: it.w, d: it.d, color: it.color })}</div><div style="flex:1">
     <input class="ititle" id="fName" value="${esc(itemName(it))}" aria-label="Name">
-    <div class="isub">${esc(room ? room.n : 'Outside the rooms')} · ${esc(PLAN[it.f].name)} floor ${src ? `<span class="badge ${src[0]}">${src[1]}</span>` : ''}</div></div></div>
+    <div class="isub">${esc(room ? room.n : 'Outside the rooms')} · ${esc(PLAN[it.f].name)} floor ${src ? `<span class="badge ${esc(src[0])}">${esc(src[1])}</span>` : ''}</div></div></div>
   ${D.hint ? `<div class="note-hint">${esc(D.hint)}</div>` : ''}
   <h3>Size</h3>
   <div class="fields">

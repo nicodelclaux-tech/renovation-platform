@@ -72,10 +72,11 @@ export async function fileImportPayloadsStayInert() {
 
 export async function escapingHoldsEvenIfValidationIsBypassed() {
   const { page, errors } = await open();
+  await page.evaluate(PAY => { planner.state.view.underlayOpacity = PAY; planner.state.view.underlay = true; }, PAY);
   await page.keyboard.press('2');
   await page.evaluate(PAY => {
     const S = planner.state, l = planner.layout(), it = l.items.find(i => i.f === 1) || l.items[0];
-    it.id = 'x' + PAY; it.color = '#fff' + PAY; it.status = PAY; it.h = PAY; it.w = it.w;
+    it.id = 'x' + PAY; it.color = '#fff' + PAY; it.status = PAY; it.h = PAY; it.w = '80' + PAY; it.d = '85' + PAY; it.locked = false;
     l.notes.push({ id: 'n' + PAY, f: 1, x: 100, y: 100, kind: PAY, text: PAY });
     l.measures.push({ id: 'm' + PAY, f: 1, x1: 1, y1: 1, x2: 50 + PAY, y2: 90 });
     S.project.layouts.push({ id: 'L' + PAY, name: PAY, items: [], notes: [], measures: [] });
@@ -175,4 +176,12 @@ export async function glbRejectedExtensionFallsBackToZip() {
   await page.click('[data-mode="3d"]'); await page.waitForTimeout(1500);
   await page.click('#exportBtn'); await page.click('[data-ex="glb"]');
   await page.waitForFunction(() => window.__names && window.__names.some(n => /\.zip$/.test(n)), null, { timeout: 15000 });
+}
+
+export async function storedViewSettingsAreSanitised() {
+  const { page, errors } = await open({ storage: { 'stratford-planner-v2:view': JSON.stringify({ underlayOpacity: PAY, grid: PAY, dims: false, floor: 99, evil: 1 }) } });
+  const v = await page.evaluate(() => ({ o: planner.state.view.underlayOpacity, g: planner.state.view.grid, d: planner.state.view.dims, e: planner.state.view.evil }));
+  assert.equal(v.o, 0.45, 'bad opacity ignored'); assert.equal(v.g, true, 'bad boolean ignored'); assert.equal(v.d, false, 'valid boolean kept'); assert.equal(v.e, undefined, 'unknown key ignored');
+  await expectInert(page);
+  assert.equal(errors.join('\n'), '', 'page errors');
 }

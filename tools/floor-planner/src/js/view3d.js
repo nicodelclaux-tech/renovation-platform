@@ -374,7 +374,7 @@ function rugMaterial(it) {
   const D = def(it.ref), key = [it.ref, it.color, it.w, it.d].join('|');
   if (RUG_TEX.has(key)) return RUG_TEX.get(key);
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-it.w / 2 - 5} ${-it.d / 2} ${it.w + 10} ${it.d}" width="512" height="${Math.round(512 * it.d / (it.w + 10))}">${iconMarkup(D.shape, it.w, it.d, it.color || D.color, D.extra)}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-it.w / 2 - 5} ${-it.d / 2} ${Number(it.w) + 10} ${Number(it.d)}" width="512" height="${Math.round(512 * it.d / (it.w + 10))}">${iconMarkup(D.shape, it.w, it.d, it.color || D.color, D.extra)}</svg>`;
   const img = new Image();
   img.onload = () => { const c = document.createElement('canvas'); c.width = img.width; c.height = img.height; c.getContext('2d').drawImage(img, 0, 0); const t = new THREE.CanvasTexture(c); t.encoding = THREE.sRGBEncoding; t.repeat.set((it.w) / (it.w + 10), 1); t.offset.set(5 / (it.w + 10), 0); m.map = t; m.needsUpdate = true; V3.needRender = true; };
   img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
