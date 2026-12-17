@@ -259,7 +259,7 @@ function flushSave() {
 }
 
 /* ---------- undo / redo ---------- */
-const H = { undo: [], redo: [], pending: null, nudge: 0 };
+const H = { undo: [], redo: [], pending: null, nudge: 0, token: null };
 function snapshot() { return JSON.stringify(S.project); }
 /* Arrow-key nudges stay open for a moment so a run of presses is one step; close it now. */
 function flushNudge() {
@@ -267,7 +267,9 @@ function flushNudge() {
   clearTimeout(H.nudge); H.nudge = 0;
   commit('Nudge');
 }
-function begin() { flushNudge(); H.pending = snapshot(); }
+/* begin() returns a fresh token; owns(token) is true while that snapshot is still the open one. */
+function begin() { flushNudge(); H.pending = snapshot(); return (H.token = {}); }
+function owns(token) { return !!token && token === H.token && H.pending != null; }
 function commit(label) {
   if (H.pending == null) return;
   const now = snapshot();

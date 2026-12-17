@@ -294,9 +294,9 @@ function bindInspector() {
     change(label, () => fn(it, v));
   };
   // note text: one "Edit note" step per focus session, snapshot taken before the first keystroke
-  let noteSnap = null;
-  const noteCommit = () => { if (noteSnap != null && H.pending === noteSnap) { commit('Edit note'); renderAll(); } noteSnap = null; };
-  el.addEventListener('focusin', e => { if (e.target.id === 'noteText') { begin(); noteSnap = H.pending; } });
+  let noteTok = null;
+  const noteCommit = () => { if (owns(noteTok)) { commit('Edit note'); renderAll(); } noteTok = null; };
+  el.addEventListener('focusin', e => { if (e.target.id === 'noteText') noteTok = begin(); });
   el.addEventListener('focusout', e => { if (e.target.id === 'noteText') noteCommit(); });
   el.addEventListener('change', e => {
     const t = e.target, id = t.id, T = inspTarget(), it = T.panel === 'item' ? T.items[0] : null;
@@ -633,9 +633,10 @@ function bindUI() {
   $('frameBtn').onclick = () => { if (V3.walk) setWalk(false); frame3d(); };
   // one undo step per picker session: snapshot when it is opened, record when it is closed
   const wall = $('wallColor');
-  let wallSnap = null;
-  const wallBegin = () => { if (wallSnap == null || H.pending !== wallSnap) { begin(); wallSnap = H.pending; } };
-  const wallCommit = () => { if (wallSnap != null && H.pending === wallSnap) commit('Wall colour'); wallSnap = null; };
+  // pointerdown comes before the focus moves: commit a focused inspector field (e.g. note text) first
+  let wallTok = null;
+  const wallBegin = () => { blurInspector(); if (!owns(wallTok)) wallTok = begin(); };
+  const wallCommit = () => { if (owns(wallTok)) commit('Wall colour'); wallTok = null; };
   wall.addEventListener('pointerdown', wallBegin); wall.addEventListener('focus', wallBegin);
   wall.oninput = e => { wallBegin(); S.project.settings.walls[PLAN[S.view.floor].id] = e.target.value; MATS.clear(); mark3d(true); };
   wall.onchange = wallCommit; wall.addEventListener('blur', wallCommit);

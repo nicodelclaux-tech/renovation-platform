@@ -23,6 +23,12 @@ const itemPoint = (page, id) => page.evaluate(id => {
   return { x: r.left + (it.x - c.x) * c.s, y: r.top + (it.y - c.y) * c.s };
 }, id);
 const clickItem = async (page, id) => { const p = await itemPoint(page, id); await page.mouse.click(p.x, p.y); };
+const projectPoint = (page, id) => page.evaluate(id => {
+  const V3 = planner.v3, r = V3.renderer.domElement.getBoundingClientRect();
+  const g = V3.furniture.children.find(g => g.userData.id === id);
+  const c = new THREE.Box3().setFromObject(g).getCenter(new THREE.Vector3()).project(V3.camera);
+  return { x: r.left + (c.x + 1) / 2 * r.width, y: r.top + (1 - c.y) / 2 * r.height };
+}, id);
 const getItem = (page, id) => page.evaluate(id => JSON.parse(JSON.stringify(planner.layout().items.find(i => i.id === id) || null)), id);
 const undoTitle = page => page.getAttribute('#undoBtn', 'title');
 
@@ -195,7 +201,10 @@ export async function cancelledGesturesRollBack() {
   const n0 = await page.evaluate(() => ({ ...planner.layout().notes.slice(-1)[0] }));
   const pin = await page.evaluate(id => { const r = document.querySelector(`[data-note="${id}"] path`).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 3 }; }, n0.id);
   await page.mouse.move(pin.x, pin.y); await page.mouse.down();
-  await page.mouse.move(pin.x + 2, pin.y + 1, { steps: 2 }); await page.mouse.up();
+  await page.mouse.move(pin.x + 2, pin.y + 2, { steps: 2 });
+  const mid = await page.evaluate(() => ({ ...planner.layout().notes.slice(-1)[0] }));
+  assert(mid.x !== n0.x && mid.y !== n0.y, 'the 2.8 px drag did shift the note while held');
+  await page.mouse.up();
   const n1 = await page.evaluate(() => ({ ...planner.layout().notes.slice(-1)[0] }));
   assert.equal(JSON.stringify([n1.x, n1.y]), JSON.stringify([n0.x, n0.y]), 'note position unchanged');
   assert.equal(errors.join('\n'), '', 'page errors');
@@ -259,5 +268,61 @@ export async function houseScopeClickSwitchesFloor() {
   assert.equal(await page.evaluate(() => planner.v3.building.children.length), target.f + 1, 'building rebuilt for the new floor');
   const wall = await page.evaluate(() => planner.state.project.settings.walls[['lg', 'g', 'f1', 'f2', 'f3'][planner.state.view.floor]]);
   assert.equal(await page.inputValue('#wallColor'), wall, 'wall colour picker follows the floor');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 1 (3D half). A field edit followed by a click on another piece in 3D lands on the first piece.
+export async function inspectorEditCommitsBefore3dClick() {
+  const { page, errors } = await openSeeded();
+  await page.click('[data-mode="split"]'); await page.waitForTimeout(1000);
+  // put both pieces in the middle of the reception room so they are in the 3D view
+  await page.evaluate(() => {
+    const t = [...document.querySelectorAll('#plan text')].find(t => t.textContent === 'Reception room').getBoundingClientRect();
+    const r = document.getElementById('plan').getBoundingClientRect(), c = planner.cam;
+    const x = c.x + (t.left + t.width / 2 - r.left) / c.s, y = c.y + (t.top - r.top) / c.s;
+    const [a, b] = planner.layout().items; a.x = Math.round(x - 120); a.y = Math.round(y); b.x = Math.round(x + 120); b.y = Math.round(y);
+    planner.renderAll();
+  });
+  await page.waitForTimeout(500);
+  await clickItem(page, 'iA');
+  await page.fill('#fPrice', '450');
+  const b = await projectPoint(page, 'iB');
+  await page.mouse.click(b.x, b.y); await page.waitForTimeout(200);
+  assert.equal(await page.evaluate(() => [...planner.state.sel].join()), 'iB', 'B selected in 3D');
+  assert.equal(String((await getItem(page, 'iA')).price), '450', 'price committed to A');
+  assert.equal(String((await getItem(page, 'iB')).price), '', 'B untouched');
+
+  // edit B's price, then drag B itself in 3D: the edit commits first, the drag is its own step
+  await page.fill('#fPrice', '120');
+  const b0 = await getItem(page, 'iB'), q = await projectPoint(page, 'iB');
+  await page.mouse.move(q.x, q.y); await page.mouse.down();
+  await page.mouse.move(q.x + 40, q.y + 25, { steps: 6 }); await page.mouse.up();
+  await page.waitForTimeout(200);
+  const b1 = await getItem(page, 'iB');
+  assert.equal(String(b1.price), '120', 'price committed to B');
+  assert(b1.x !== b0.x || b1.y !== b0.y, 'B dragged in 3D');
+  assert.equal(await undoTitle(page), 'Undo move (Ctrl/⌘ Z)', 'drag recorded as its own step');
+  await page.click('#undoBtn');
+  const b2 = await getItem(page, 'iB');
+  assert.equal(JSON.stringify([b2.x, b2.y, String(b2.price)]), JSON.stringify([b0.x, b0.y, '120']), 'undo reverts only the drag');
+  assert.equal(await undoTitle(page), 'Undo set price (Ctrl/⌘ Z)', 'then the price');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 3 + 7. Pressing the wall colour picker while typing a note keeps the note's undo step.
+export async function noteEditSurvivesPressOnWallColour() {
+  const { page, errors } = await openSeeded();
+  await page.click('[data-mode="split"]'); await page.waitForTimeout(800);
+  await page.keyboard.press('n');
+  const p = await toScreen(page, 650, 800);
+  await page.mouse.click(p.x, p.y);
+  await page.keyboard.type('check radiator');
+  const w = await page.evaluate(() => { const b = document.getElementById('wallColor').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
+  await page.mouse.move(w.x, w.y); await page.mouse.down(); await page.waitForTimeout(100);
+  await page.keyboard.press('Escape'); await page.mouse.up(); await page.waitForTimeout(200);
+  assert.equal(await undoTitle(page), 'Undo edit note (Ctrl/⌘ Z)', 'edit note step recorded');
+  await page.click('#undoBtn');
+  assert.equal(await page.evaluate(() => planner.layout().notes.slice(-1)[0].text), '', 'undo clears the text');
+  assert.equal(await undoTitle(page), 'Undo add note (Ctrl/⌘ Z)', 'then add note');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
