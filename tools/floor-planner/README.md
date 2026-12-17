@@ -1,0 +1,58 @@
+# 19 Stratford Road · Furniture planner
+
+A single-file furniture planner for the house. Open
+`stratford-road-planner.html` in any browser. It works offline: everything,
+three.js included, is inside the file. Work is saved in the browser.
+
+## What it does
+
+- **Floor plans.** Lower ground to third floor are redrawn as vector plans from
+  the agent's drawing, about 1.6 cm per pixel. Switch on **Original** to compare
+  against the source.
+- **Editor.**
+  - Drag, rotate (R, or any angle), resize, multi-select and marquee.
+  - Align and distribute.
+  - Snaps to a 5 cm grid, to walls and to other pieces.
+  - Undo and redo.
+  - Fit checks against walls and fixtures, with clearance zones.
+  - Live distances, a measure tool and pinned notes.
+- **Library.** About 90 generic pieces in 12 categories, plus *My furniture*
+  (the 27 owned items, with how many are left to place) and custom pieces.
+- **3D.** One floor or the whole house, with:
+  - cutaway walls;
+  - an "exploded" spread between floors;
+  - wall colour;
+  - walk-through (WASD, drag to look);
+  - drag pieces on the floor.
+- **Planning.**
+  - Layout versions: duplicate, compare, rename.
+  - Item status and price.
+  - A list and budget view.
+  - A command palette (⌘K / Ctrl K).
+- **Export.** PNG, SVG, PDF (A3, with schedule and notes), CSV, JSON project,
+  3D snapshot, GLB model, print, and a share code that can be pasted into
+  another copy.
+
+## Building
+
+```sh
+node build.mjs          # writes stratford-road-planner.html
+```
+
+`src/` holds the shell (`index.html`), `styles.css`, `plan-data.json`, the
+greyscale underlays and the JS modules. `build.mjs` inlines the CSS, the data,
+`vendor/` (three.js r147 plus OrbitControls and GLTFExporter, MIT) and the app
+code into one HTML file.
+
+`scripts/vectorize.py` regenerates `src/plan-data.json` and `src/underlay/`
+from `assets/agent-plan.gif`. It needs Python with `opencv-python`, `numpy`
+and `Pillow`.
+
+## Caveats
+
+- The agent's plan is marked "not to scale". Check key walls, doors and
+  radiators in person before buying.
+- Ceiling heights other than the ground floor are estimates. Edit them in the
+  floor panel.
+- Inside Claude, GLB downloads arrive as a `.zip`, because that file type is
+  not on the download allowlist.

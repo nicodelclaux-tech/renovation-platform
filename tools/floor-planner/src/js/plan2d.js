@@ -1,0 +1,485 @@
+/* ---------------------------------------------------------------------------
+ * 2D plan: rendering and direct manipulation.
+ * World units are centimetres. The camera maps world → screen with scale s.
+ * ------------------------------------------------------------------------- */
+
+const SVGNS = 'http://www.w3.org/2000/svg';
+const cams = {};            // per-floor camera memory
+let cam = { x: 0, y: 0, s: 0.5 };
+let svgW = 800, svgH = 600;
+const flatPath = flat => { let d = 'M'; for (let i = 0; i < flat.length; i += 2) d += (i ? 'L' : '') + flat[i] + ',' + flat[i + 1]; return d + 'Z'; };
+const fmtM = cm => (cm / 100).toFixed(2) + ' m';
+const fmtCm = cm => Math.round(cm) + ' cm';
+
+/* Plan palette: one for light, one for dark. Exports always use light. */
+const PAL = {
+  light: { paper: '#f7f6f3', wall: '#15181c', detail: '#6a7077', fix: '#ffffff', fixLine: '#a3a8ae', bed: '#efe4d3', living: '#ece3d4', kitchen: '#eceae6', bath: '#e1ecf1', hall: '#e6e3dd', outdoor: '#e3e9d4', plank: '#e3d6c2', tile: '#dcdad5', grass: '#cfd9bd', label: '#15181c', sub: '#5f666e', grid: 'rgba(20,24,28,.07)', gridMajor: 'rgba(20,24,28,.13)' },
+  dark: { paper: '#121518', wall: '#e9ebee', detail: '#8c939b', fix: '#2a3037', fixLine: '#59616a', bed: '#2b2824', living: '#2b2824', kitchen: '#24262a', bath: '#1f2a30', hall: '#25262a', outdoor: '#1f261c', plank: '#34302a', tile: '#2d3034', grass: '#2a3324', label: '#eef0f2', sub: '#a0a7ae', grid: 'rgba(255,255,255,.05)', gridMajor: 'rgba(255,255,255,.1)' },
+};
+function isDark() {
+  const t = document.documentElement.dataset.theme;
+  return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
+}
+function planCss(p) {
+  return `.a-bed{fill:url(#pPlank)}.a-living{fill:url(#pPlank)}.a-kitchen{fill:url(#pTile)}.a-bath{fill:url(#pTile2)}.a-hall{fill:${p.hall}}.a-outdoor{fill:url(#pGrass)}
+.pb{fill:${p.bed}}.pl{stroke:${p.plank}}.tb{fill:${p.kitchen}}.tb2{fill:${p.bath}}.tl{stroke:${p.tile}}.gb{fill:${p.outdoor}}.gl{fill:${p.grass}}
+.walls{fill:${p.wall}}.detail{fill:${p.detail}}.fix{fill:${p.fix};stroke:${p.fixLine};stroke-width:.8}
+:root{--rlhalo:${p.paper}}.rl{fill:${p.label};font:700 13px Manrope,system-ui,sans-serif;text-anchor:middle}.rs{fill:${p.sub};font:500 9.5px Manrope,system-ui,sans-serif;text-anchor:middle}
+.gm{stroke:${p.grid}}.gM{stroke:${p.gridMajor}}.paper{fill:${p.paper}}
+.il{font:700 9px Manrope,system-ui,sans-serif;text-anchor:middle;paint-order:stroke;stroke-linejoin:round}`;
+}
+function planDefs(p) {
+  return `<pattern id="pPlank" width="120" height="14" patternUnits="userSpaceOnUse"><rect width="120" height="14" class="pb"/><path d="M0 13.5H120M38 0V14M98 0V14" class="pl" stroke-width=".7" fill="none"/></pattern>
+<pattern id="pTile" width="30" height="30" patternUnits="userSpaceOnUse"><rect width="30" height="30" class="tb"/><path d="M0 29.6H30M29.6 0V30" class="tl" stroke-width=".6" fill="none"/></pattern>
+<pattern id="pTile2" width="20" height="20" patternUnits="userSpaceOnUse"><rect width="20" height="20" class="tb2"/><path d="M0 19.6H20M19.6 0V20" class="tl" stroke-width=".5" fill="none"/></pattern>
+<pattern id="pGrass" width="18" height="18" patternUnits="userSpaceOnUse"><rect width="18" height="18" class="gb"/><circle cx="4" cy="5" r="1.1" class="gl"/><circle cx="13" cy="13" r="1.1" class="gl"/></pattern>
+<pattern id="pGrid" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M10 0V10H0" fill="none" class="gm" stroke-width=".5"/></pattern>
+<pattern id="pGridM" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#pGrid)"/><path d="M100 0V100H0" fill="none" class="gM" stroke-width="1"/></pattern>
+<pattern id="pGridL" width="100" height="100" patternUnits="userSpaceOnUse"><path d="M100 0V100H0" fill="none" class="gM" stroke-width="1.4"/></pattern>
+<pattern id="hatchZone" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="12" height="12" fill="#ffd84a" fill-opacity=".18"/><path d="M0 0V12" stroke="#c98a00" stroke-width="1.4" stroke-opacity=".5"/></pattern>
+<pattern id="hatchClear" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V10" stroke="#3c8dbc" stroke-width="1" stroke-opacity=".35"/></pattern>
+<pattern id="hatchBad" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="10" height="10" fill="#e5484d" fill-opacity=".08"/><path d="M0 0V10" stroke="#e5484d" stroke-width="1.2" stroke-opacity=".55"/></pattern>`;
+}
+
+/* Static floor drawing (areas, joinery, walls, labels) as markup. */
+function floorMarkup(F, opts = {}) {
+  let s = `<rect class="paper" x="-2000" y="-2000" width="${F.w + 4000}" height="${F.h + 4000}"/>`;
+  for (const a of F.areas) s += `<path class="a-${a.k}" d="${flatPath(a.p)}"/>`;
+  if (opts.underlay) s += `<image href="${UNDERLAY[F.id]}" x="0" y="0" width="${F.w}" height="${F.h}" opacity="${opts.underlayOpacity}" style="mix-blend-mode:multiply" preserveAspectRatio="none"/>`;
+  if (opts.grid) s += `<rect x="0" y="0" width="${F.w}" height="${F.h}" fill="url(#${opts.coarse ? 'pGridL' : 'pGridM'})" pointer-events="none"/>`;
+  s += `<g class="fixg">${F.fixtures.map(p => `<path class="fix" d="${flatPath(p)}"/>`).join('')}</g>`;
+  s += `<path class="detail" fill-rule="evenodd" d="${F.detail.map(flatPath).join('')}"/>`;
+  s += `<path class="walls" fill-rule="evenodd" d="${F.walls.map(g => g.map(flatPath).join('')).join('')}"/>`;
+  if (opts.labels) for (const l of F.labels) {
+    const dims = l.dims ? l.dims : '';
+    const m = /([\d.]+) × ([\d.]+)/.exec(dims);
+    const area = m ? ` · ${(m[1] * m[2]).toFixed(1)} m²` : '';
+    const k = opts.labelScale || 1;
+    s += `<text class="rl" x="${l.x}" y="${l.y - (dims ? 4 * k : -4 * k)}" style="font-size:${13 * k}px">${esc(l.n)}</text>`;
+    if (dims) s += `<text class="rs" x="${l.x}" y="${l.y + 9 * k}" style="font-size:${9.5 * k}px">${esc(dims + area)}</text>`;
+  }
+  return s;
+}
+
+function itemMarkup(it, o = {}) {
+  const D = def(it.ref);
+  const body = iconMarkup(D.shape, it.w, it.d, it.color || D.color, D.extra);
+  return `<g class="item${o.cls || ''}" data-id="${it.id}" transform="translate(${round1(it.x)} ${round1(it.y)}) rotate(${round1(it.rot)})">` +
+    `<rect class="hit" x="${-it.w / 2}" y="${-it.d / 2}" width="${it.w}" height="${it.d}" fill="transparent"/>${body}` +
+    (o.cls && o.cls.includes('bad') ? `<rect class="badframe" x="${-it.w / 2 - 1}" y="${-it.d / 2 - 1}" width="${it.w + 2}" height="${it.d + 2}" fill="none" vector-effect="non-scaling-stroke"/>` : '') + '</g>';
+}
+
+/* ---------- camera ---------- */
+function applyCam() {
+  const svg = $('plan');
+  svg.setAttribute('viewBox', `${cam.x} ${cam.y} ${svgW / cam.s} ${svgH / cam.s}`);
+  cams[S.view.floor] = { ...cam };
+  $('zoomPct').textContent = Math.round(cam.s / fitScale() * 100) + '%';
+  drawMinimapView();
+}
+function fitScale() {
+  const F = PLAN[S.view.floor], b = contentBox(F);
+  return Math.min((svgW - 60) / b[2], (svgH - 60) / b[3]);
+}
+function contentBox(F) {
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+  for (const g of F.walls) for (const r of g) for (let i = 0; i < r.length; i += 2) { x0 = Math.min(x0, r[i]); x1 = Math.max(x1, r[i]); y0 = Math.min(y0, r[i + 1]); y1 = Math.max(y1, r[i + 1]); }
+  for (const a of F.areas) for (let i = 0; i < a.p.length; i += 2) { x0 = Math.min(x0, a.p[i]); x1 = Math.max(x1, a.p[i]); y0 = Math.min(y0, a.p[i + 1]); y1 = Math.max(y1, a.p[i + 1]); }
+  return [x0, y0, x1 - x0, y1 - y0];
+}
+function fitView() {
+  const F = PLAN[S.view.floor], b = contentBox(F), s = fitScale();
+  cam = { s, x: b[0] + b[2] / 2 - svgW / s / 2, y: b[1] + b[3] / 2 - svgH / s / 2 };
+  applyCam(); renderDynamic();
+}
+function zoomAt(factor, sx, sy) {
+  const ns = clamp(cam.s * factor, fitScale() * 0.4, 12);
+  const wx = cam.x + sx / cam.s, wy = cam.y + sy / cam.s;
+  cam = { s: ns, x: wx - sx / ns, y: wy - sy / ns };
+  applyCam(); renderDynamic();
+}
+function screenToWorld(e) {
+  const r = $('plan').getBoundingClientRect();
+  return [cam.x + (e.clientX - r.left) / cam.s, cam.y + (e.clientY - r.top) / cam.s];
+}
+
+/* ---------- rendering ---------- */
+let baseKey = '';
+function renderBase() {
+  const F = PLAN[S.view.floor], dark = isDark();
+  const coarse = cam.s < 0.9;
+  const key = [S.view.floor, dark, S.view.grid, coarse, S.view.underlay, S.view.underlayOpacity].join('|');
+  if (key === baseKey) return;
+  baseKey = key;
+  $('planStyle').textContent = planCss(dark ? PAL.dark : PAL.light);
+  $('planDefs').innerHTML = planDefs();
+  $('lyBase').innerHTML = floorMarkup(F, { grid: S.view.grid, coarse, underlay: S.view.underlay, underlayOpacity: S.view.underlayOpacity, labels: false });
+}
+
+function renderItems() {
+  const items = floorItems();
+  const bad = new Set(allIssues(items).map(x => x.it.id));
+  // rugs first, then by height so tall pieces sit on top
+  const sorted = [...items].sort((a, b) => (isRug(b) - isRug(a)) || (a.h - b.h));
+  $('lyItems').innerHTML = sorted.map(it => itemMarkup(it, { cls: (S.sel.has(it.id) ? ' sel' : '') + (bad.has(it.id) ? ' bad' : '') + (it.locked ? ' locked' : '') })).join('');
+  // ghost layout for comparison
+  const cmp = S.view.compare && S.project.layouts.find(l => l.id === S.view.compare);
+  $('lyGhost').innerHTML = cmp ? cmp.items.filter(i => i.f === S.view.floor).map(it =>
+    `<g transform="translate(${it.x} ${it.y}) rotate(${it.rot})"><rect x="${-it.w / 2}" y="${-it.d / 2}" width="${it.w}" height="${it.d}" class="ghost" vector-effect="non-scaling-stroke"/></g>`).join('') : '';
+  updateWarnings(items);
+}
+
+function renderClearances() {
+  if (!S.view.clearances) { $('lyClear').innerHTML = ''; return; }
+  let s = '';
+  for (const it of floorItems()) {
+    const c = clearanceCheck(it); if (!c) continue;
+    const show = S.sel.has(it.id) || !c.ok; if (!show) continue;
+    s += `<g transform="translate(${it.x} ${it.y}) rotate(${it.rot})"><rect x="${-it.w / 2}" y="${it.d / 2}" width="${it.w}" height="${c.need}" fill="url(#${c.ok ? 'hatchClear' : 'hatchBad'})" stroke="${c.ok ? '#3c8dbc' : '#e5484d'}" stroke-dasharray="4 3" stroke-width="1" vector-effect="non-scaling-stroke"/></g>`;
+  }
+  $('lyClear').innerHTML = s;
+}
+
+function dimLine(x1, y1, x2, y2, label, cls = '') {
+  const k = 1 / cam.s, mx = (x1 + x2) / 2, my = (y1 + y2) / 2, ang = Math.atan2(y2 - y1, x2 - x1);
+  const nx = -Math.sin(ang) * 5 * k, ny = Math.cos(ang) * 5 * k;
+  const tw = (label.length * 6.4 + 10) * k, th = 16 * k;
+  return `<g class="dim ${cls}"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" vector-effect="non-scaling-stroke"/>` +
+    `<line x1="${x1 - nx}" y1="${y1 - ny}" x2="${x1 + nx}" y2="${y1 + ny}" vector-effect="non-scaling-stroke"/><line x1="${x2 - nx}" y1="${y2 - ny}" x2="${x2 + nx}" y2="${y2 + ny}" vector-effect="non-scaling-stroke"/>` +
+    `<rect x="${mx - tw / 2}" y="${my - th / 2}" width="${tw}" height="${th}" rx="${4 * k}"/><text x="${mx}" y="${my + 4 * k}" style="font-size:${11 * k}px">${esc(label)}</text></g>`;
+}
+
+function renderDynamic() {
+  renderBase();
+  const k = 1 / cam.s;
+  // item labels (screen-size text)
+  let lab = '';
+  for (const l of PLAN[S.view.floor].labels) {
+    const m = /([\d.]+) × ([\d.]+)/.exec(l.dims), area = m ? ` · ${(m[1] * m[2]).toFixed(1)} m²` : '';
+    const big = l.dims && cam.s > 0.25;
+    lab += `<text class="rl" x="${l.x}" y="${l.y - (big ? 3 * k : -4 * k)}" style="font-size:${12 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(l.n)}</text>`;
+    if (big) lab += `<text class="rs" x="${l.x}" y="${l.y + 11 * k}" style="font-size:${10.5 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(l.dims + area)}</text>`;
+  }
+  if (S.view.labels) for (const it of floorItems()) {
+    if (isRug(it) && !S.sel.has(it.id)) continue;
+    const sw = Math.min(it.w, it.d) * cam.s; if (sw < 26 && !S.sel.has(it.id)) continue;
+    const name = itemName(it), max = Math.max(it.w, it.d) * cam.s / 6.2;
+    const t = name.length > max ? name.slice(0, Math.max(3, max - 1)) + '…' : name;
+    const c = it.color || def(it.ref).color, light = luma(c) > 0.55;
+    lab += `<text class="il" x="${it.x}" y="${it.y + 3 * k}" style="font-size:${10.5 * k}px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)'};stroke-width:${2.4 * k}px">${esc(t)}</text>`;
+  }
+  $('lyLabels').innerHTML = lab;
+
+  // measures + auto dimensions
+  let dm = '';
+  for (const m of layout().measures.filter(m => m.f === S.view.floor))
+    dm += `<g data-measure="${m.id}" class="measure${S.selMeasure === m.id ? ' on' : ''}">${dimLine(m.x1, m.y1, m.x2, m.y2, fmtM(Math.hypot(m.x2 - m.x1, m.y2 - m.y1)), 'user')}<line class="mhit" x1="${m.x1}" y1="${m.y1}" x2="${m.x2}" y2="${m.y2}" stroke-width="${14 * k}"/></g>`;
+  if (drag && drag.kind === 'measure') dm += dimLine(drag.x1, drag.y1, drag.x2, drag.y2, fmtM(Math.hypot(drag.x2 - drag.x1, drag.y2 - drag.y1)), 'user');
+  const sel = selectedItems();
+  if (S.view.dims && sel.length === 1 && !isRug(sel[0])) {
+    for (const g of sideGaps(sel[0], 500)) if (g.d < 500 && g.d > 1 && g.at) {
+      const [x, y, dx, dy] = g.at; dm += dimLine(x, y, x + dx * g.d, y + dy * g.d, fmtCm(g.d), g.d < 60 ? 'tight' : 'auto');
+    }
+  }
+  $('lyDims').innerHTML = dm;
+
+  // notes
+  const KIND = { keep: '#1f8a5b', compromise: '#c77700', unplaced: '#c8402f', note: '#2b6cb0' };
+  $('lyNotes').innerHTML = layout().notes.filter(n => n.f === S.view.floor).map((n, i) =>
+    `<g class="pin${S.selNote === n.id ? ' on' : ''}" data-note="${n.id}" transform="translate(${n.x} ${n.y}) scale(${k})"><path d="M0 0C-9-11-12-15-12-21A12 12 0 1 1 12-21C12-15 9-11 0 0Z" fill="${KIND[n.kind] || KIND.note}" stroke="#fff" stroke-width="2"/><text x="0" y="-17" text-anchor="middle" fill="#fff" style="font:800 11px Manrope,system-ui,sans-serif">${i + 1}</text></g>`).join('');
+
+  renderClearances();
+  renderSelectionUI();
+}
+
+function renderSelectionUI() {
+  const k = 1 / cam.s; let s = '';
+  const sel = selectedItems();
+  for (const it of sel) {
+    s += `<g transform="translate(${it.x} ${it.y}) rotate(${it.rot})"><rect class="selbox" x="${-it.w / 2 - 2 * k}" y="${-it.d / 2 - 2 * k}" width="${it.w + 4 * k}" height="${it.d + 4 * k}" vector-effect="non-scaling-stroke"/>`;
+    if (sel.length === 1 && !it.locked) {
+      const hs = 9 * k;
+      s += `<line x1="0" y1="${-it.d / 2}" x2="0" y2="${-it.d / 2 - 26 * k}" class="selbox" vector-effect="non-scaling-stroke"/><circle class="handle rot" data-h="rot" cx="0" cy="${-it.d / 2 - 26 * k}" r="${7 * k}" vector-effect="non-scaling-stroke"/>`;
+      for (const [h, x, y] of [['r', it.w / 2, 0], ['l', -it.w / 2, 0], ['f', 0, it.d / 2], ['b', 0, -it.d / 2]])
+        if (!(h === 'b' && it.d * cam.s < 40))
+          s += `<rect class="handle" data-h="${h}" x="${x - hs / 2}" y="${y - hs / 2}" width="${hs}" height="${hs}" rx="${2 * k}" vector-effect="non-scaling-stroke"/>`;
+    }
+    if (it.locked) s += `<text x="0" y="${4 * k}" text-anchor="middle" style="font-size:${13 * k}px" class="lockmark">locked</text>`;
+    s += '</g>';
+  }
+  if (drag && drag.kind === 'marquee') {
+    const x = Math.min(drag.x1, drag.x2), y = Math.min(drag.y1, drag.y2);
+    s += `<rect class="marquee" x="${x}" y="${y}" width="${Math.abs(drag.x2 - drag.x1)}" height="${Math.abs(drag.y2 - drag.y1)}" vector-effect="non-scaling-stroke"/>`;
+  }
+  if (drag && drag.guides) for (const g of drag.guides)
+    s += g.axis === 'x' ? `<line class="guide" x1="${g.v}" x2="${g.v}" y1="${g.a - 40}" y2="${g.b + 40}" vector-effect="non-scaling-stroke"/>` : `<line class="guide" y1="${g.v}" y2="${g.v}" x1="${g.a - 40}" x2="${g.b + 40}" vector-effect="non-scaling-stroke"/>`;
+  $('lyUI').innerHTML = s;
+}
+
+function renderPlan() { renderBase(); renderItems(); renderDynamic(); drawMinimap(); }
+
+/* ---------- minimap ---------- */
+function drawMinimap() {
+  const F = PLAN[S.view.floor], b = contentBox(F), mm = $('minimap');
+  mm.setAttribute('viewBox', `${b[0] - 20} ${b[1] - 20} ${b[2] + 40} ${b[3] + 40}`);
+  $('mmBody').innerHTML = `<path d="${F.walls.map(g => g.map(flatPath).join('')).join('')}" fill="currentColor" fill-rule="evenodd"/>` +
+    floorItems().filter(i => !isRug(i)).map(it => `<polygon points="${corners(it).map(p => p.join(',')).join(' ')}" class="mmi"/>`).join('');
+  drawMinimapView();
+}
+function drawMinimapView() {
+  const r = $('mmView'); if (!r) return;
+  r.setAttribute('x', cam.x); r.setAttribute('y', cam.y); r.setAttribute('width', svgW / cam.s); r.setAttribute('height', svgH / cam.s);
+}
+
+/* ---------- interaction ---------- */
+let drag = null;
+const pointers = new Map();
+let spaceDown = false;
+
+function hitInfo(e) {
+  const t = e.target;
+  const h = t.closest && t.closest('[data-h]'); if (h) return { handle: h.dataset.h };
+  const n = t.closest && t.closest('[data-note]'); if (n) return { note: n.dataset.note };
+  const m = t.closest && t.closest('[data-measure]'); if (m) return { measure: m.dataset.measure };
+  const i = t.closest && t.closest('[data-id]'); if (i) return { item: i.dataset.id };
+  return {};
+}
+
+function setupPlan() {
+  const svg = $('plan');
+  const ro = new ResizeObserver(() => {
+    const r = svg.getBoundingClientRect(); if (!r.width) return;
+    const first = svgW === 800 && svgH === 600 && !cams[S.view.floor];
+    svgW = r.width; svgH = r.height;
+    if (first) fitView(); else { applyCam(); renderDynamic(); }
+  });
+  ro.observe(svg);
+
+  svg.addEventListener('wheel', e => {
+    e.preventDefault();
+    const r = svg.getBoundingClientRect(), sx = e.clientX - r.left, sy = e.clientY - r.top;
+    const trackpadPan = !e.ctrlKey && e.deltaMode === 0 && Math.abs(e.deltaX) > 0.5;
+    if (trackpadPan || e.shiftKey) { cam.x += (e.shiftKey && !e.deltaX ? e.deltaY : e.deltaX) / cam.s; if (!e.shiftKey) cam.y += e.deltaY / cam.s; applyCam(); renderDynamic(); return; }
+    zoomAt(Math.exp(-e.deltaY * (e.ctrlKey ? 0.01 : 0.0022)), sx, sy);
+  }, { passive: false });
+
+  svg.addEventListener('pointerdown', onDown);
+  svg.addEventListener('pointermove', onMove);
+  svg.addEventListener('pointerup', onUp);
+  svg.addEventListener('pointercancel', onUp);
+  svg.addEventListener('dblclick', e => {
+    const h = hitInfo(e);
+    if (h.item) { const it = layout().items.find(i => i.id === h.item); if (it && !it.locked) change('Rotate', () => { it.rot = (Math.round(it.rot / 90) * 90 + 90) % 360; }); }
+    else if (!h.note && !h.measure) fitView();
+  });
+  svg.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+  svg.addEventListener('drop', e => {
+    e.preventDefault();
+    const ref = e.dataTransfer.getData('text/x-ref'); if (!ref) return;
+    const [x, y] = screenToWorld(e); addItem(ref, x, y);
+  });
+
+  const mm = $('minimap');
+  const mmMove = e => {
+    const r = mm.getBoundingClientRect(), vb = mm.viewBox.baseVal;
+    const sc = Math.max(vb.width / r.width, vb.height / r.height);
+    const wx = vb.x + (e.clientX - r.left - (r.width - vb.width / sc) / 2) * sc, wy = vb.y + (e.clientY - r.top - (r.height - vb.height / sc) / 2) * sc;
+    cam.x = wx - svgW / cam.s / 2; cam.y = wy - svgH / cam.s / 2; applyCam(); renderDynamic();
+  };
+  mm.addEventListener('pointerdown', e => { mm.setPointerCapture(e.pointerId); mmMove(e); mm.onpointermove = mmMove; });
+  mm.addEventListener('pointerup', () => { mm.onpointermove = null; });
+}
+
+function onDown(e) {
+  const svg = $('plan');
+  svg.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (pointers.size === 2) {
+    // pinch / two-finger pan
+    if (drag && drag.kind === 'move' && drag.moved) { restoreDrag(); }
+    const [a, b] = [...pointers.values()];
+    drag = { kind: 'pinch', d0: Math.hypot(a[0] - b[0], a[1] - b[1]), c0: [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], cam0: { ...cam } };
+    return;
+  }
+  const [wx, wy] = screenToWorld(e);
+  if (e.button === 1 || spaceDown || S.view.tool === 'pan' || (e.button === 0 && e.pointerType === 'touch' && false)) {
+    drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, cam0: { ...cam } }; svg.classList.add('panning'); return;
+  }
+  if (e.button !== 0) return;
+  const hit = hitInfo(e);
+  if (S.view.tool === 'measure' && !hit.handle) {
+    const [x, y] = snapPoint(wx, wy, e);
+    drag = { kind: 'measure', x1: x, y1: y, x2: x, y2: y }; return;
+  }
+  if (S.view.tool === 'note' && !hit.note) {
+    e.preventDefault();
+    change('Add note', () => { const n = { id: uid('n'), f: S.view.floor, x: round1(wx), y: round1(wy), kind: 'note', text: '' }; layout().notes.push(n); S.selNote = n.id; S.sel.clear(); S.selMeasure = null; });
+    setTool('select'); { const t = $('noteText'); if (t) t.focus(); } return;
+  }
+  if (hit.handle) {
+    const it = selectedItems()[0]; if (!it) return;
+    begin();
+    drag = { kind: hit.handle === 'rot' ? 'rotate' : 'resize', h: hit.handle, it, start: { ...it } }; return;
+  }
+  if (hit.note) {
+    S.selNote = hit.note; S.sel.clear(); S.selMeasure = null;
+    const n = layout().notes.find(n => n.id === hit.note);
+    begin(); drag = { kind: 'note', n, ox: n.x - wx, oy: n.y - wy, sx: e.clientX, sy: e.clientY };
+    renderAll(); return;
+  }
+  if (hit.measure) { S.selMeasure = hit.measure; S.sel.clear(); S.selNote = null; renderAll(); return; }
+  if (hit.item) {
+    S.selNote = null; S.selMeasure = null;
+    if (e.shiftKey || e.metaKey || e.ctrlKey) { S.sel.has(hit.item) ? S.sel.delete(hit.item) : S.sel.add(hit.item); renderAll(); return; }
+    if (!S.sel.has(hit.item)) { S.sel.clear(); S.sel.add(hit.item); }
+    const movers = selectedItems().filter(i => !i.locked);
+    begin();
+    drag = { kind: 'move', sx: e.clientX, sy: e.clientY, wx, wy, moved: false, start: movers.map(i => ({ it: i, x: i.x, y: i.y })), e };
+    renderAll(); return;
+  }
+  // empty canvas
+  if (e.pointerType === 'touch') { drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, cam0: { ...cam }, tapClear: true }; return; }
+  if (!e.shiftKey) { S.sel.clear(); S.selNote = null; S.selMeasure = null; }
+  drag = { kind: 'marquee', x1: wx, y1: wy, x2: wx, y2: wy, base: new Set(S.sel) };
+  renderAll();
+}
+
+function restoreDrag() {
+  for (const s of drag.start) { s.it.x = s.x; s.it.y = s.y; }
+  H.pending = null;
+}
+
+function onMove(e) {
+  const [wx, wy] = screenToWorld(e);
+  $('cursorPos').textContent = `${(wx / 100).toFixed(2)}, ${(wy / 100).toFixed(2)} m`;
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, [e.clientX, e.clientY]);
+  if (!drag) return;
+  if (drag.kind === 'pinch' && pointers.size >= 2) {
+    const [a, b] = [...pointers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+    const r = $('plan').getBoundingClientRect();
+    const ns = clamp(drag.cam0.s * d / drag.d0, fitScale() * 0.4, 12);
+    const wx0 = drag.cam0.x + (drag.c0[0] - r.left) / drag.cam0.s, wy0 = drag.cam0.y + (drag.c0[1] - r.top) / drag.cam0.s;
+    cam = { s: ns, x: wx0 - (c[0] - r.left) / ns, y: wy0 - (c[1] - r.top) / ns };
+    applyCam(); renderDynamic(); return;
+  }
+  if (drag.kind === 'pan') {
+    if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 4) drag.tapClear = false;
+    cam.x = drag.cam0.x - (e.clientX - drag.sx) / cam.s; cam.y = drag.cam0.y - (e.clientY - drag.sy) / cam.s; applyCam(); renderDynamic(); return;
+  }
+  if (drag.kind === 'measure') { const [x, y] = snapPoint(wx, wy, e, [drag.x1, drag.y1]); drag.x2 = x; drag.y2 = y; renderDynamic(); return; }
+  if (drag.kind === 'marquee') {
+    drag.x2 = wx; drag.y2 = wy;
+    const x0 = Math.min(drag.x1, wx), x1 = Math.max(drag.x1, wx), y0 = Math.min(drag.y1, wy), y1 = Math.max(drag.y1, wy);
+    S.sel = new Set(drag.base);
+    for (const it of floorItems()) if (it.x >= x0 && it.x <= x1 && it.y >= y0 && it.y <= y1) S.sel.add(it.id);
+    renderItems(); renderSelectionUI(); return;
+  }
+  if (drag.kind === 'note') { drag.n.x = round1(wx + drag.ox); drag.n.y = round1(wy + drag.oy); renderDynamic(); return; }
+  if (drag.kind === 'move') {
+    if (!drag.moved && Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) < 3) return;
+    drag.moved = true;
+    let dx = wx - drag.wx, dy = wy - drag.wy;
+    [dx, dy] = snapMove(dx, dy, e);
+    for (const s of drag.start) { s.it.x = round1(s.x + dx); s.it.y = round1(s.y + dy); }
+    renderItems(); renderDynamic(); syncInspectorLive(); return;
+  }
+  if (drag.kind === 'rotate') {
+    const it = drag.it;
+    let a = Math.atan2(wy - it.y, wx - it.x) * 180 / Math.PI + 90;
+    if (!e.altKey) { const step = e.shiftKey ? 45 : 15; a = Math.round(a / step) * step; }
+    it.rot = ((Math.round(a * 10) / 10) % 360 + 360) % 360;
+    renderItems(); renderDynamic(); syncInspectorLive(); return;
+  }
+  if (drag.kind === 'resize') {
+    const it = drag.it, s0 = drag.start, [lx, ly] = toLocal(s0, wx, wy);
+    const snap = v => S.view.snap && !e.altKey ? Math.round(v) : round1(v);
+    if (drag.h === 'r' || drag.h === 'l') {
+      const fixed = drag.h === 'r' ? -s0.w / 2 : s0.w / 2;
+      const w = snap(Math.max(5, Math.abs(lx - fixed)));
+      const cx = fixed + (drag.h === 'r' ? w / 2 : -w / 2);
+      const [x, y] = toWorld(s0, cx, 0); Object.assign(it, { w, x: round1(x), y: round1(y) });
+    } else {
+      const fixed = drag.h === 'f' ? -s0.d / 2 : s0.d / 2;
+      const d = snap(Math.max(5, Math.abs(ly - fixed)));
+      const cy = fixed + (drag.h === 'f' ? d / 2 : -d / 2);
+      const [x, y] = toWorld(s0, 0, cy); Object.assign(it, { d, x: round1(x), y: round1(y) });
+    }
+    it.measured = true;
+    renderItems(); renderDynamic(); syncInspectorLive();
+  }
+}
+
+function onUp(e) {
+  pointers.delete(e.pointerId);
+  if (!drag) return;
+  const k = drag.kind;
+  if (k === 'pinch') { if (pointers.size < 2) drag = null; return; }
+  if (k === 'pan') { $('plan').classList.remove('panning'); if (drag.tapClear) { S.sel.clear(); S.selNote = null; S.selMeasure = null; drag = null; renderAll(); return; } }
+  if (k === 'measure') {
+    const len = Math.hypot(drag.x2 - drag.x1, drag.y2 - drag.y1);
+    const m = { id: uid('m'), f: S.view.floor, x1: round1(drag.x1), y1: round1(drag.y1), x2: round1(drag.x2), y2: round1(drag.y2) };
+    drag = null;
+    if (len > 5) change('Add measurement', () => { layout().measures.push(m); S.selMeasure = m.id; });
+    else renderDynamic();
+    return;
+  }
+  if (k === 'move') { drag.guides = null; if (drag.moved) commit('Move'); else H.pending = null; }
+  if (k === 'rotate') commit('Rotate');
+  if (k === 'resize') commit('Resize');
+  if (k === 'note') { if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 3) commit('Move note'); else H.pending = null; }
+  drag = null;
+  renderAll();
+}
+
+/* ---------- snapping ---------- */
+function snapPoint(x, y, e, from) {
+  if (e.altKey) return [x, y];
+  if (from && e.shiftKey) { // lock to horizontal / vertical
+    if (Math.abs(x - from[0]) > Math.abs(y - from[1])) y = from[1]; else x = from[0];
+  }
+  // snap onto wall faces close by
+  const thr = 10 / cam.s;
+  for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+    const c0 = cell(S.view.floor, x, y); if (c0 >= 3) break;
+    for (let t = 0; t <= thr; t += 1) if (cell(S.view.floor, x + dx * t, y + dy * t) === 4) { x += dx * t; y += dy * t; break; }
+  }
+  return S.view.snap ? [Math.round(x), Math.round(y)] : [x, y];
+}
+
+function snapMove(dx, dy, e) {
+  drag.guides = null;
+  if (e.altKey) return [dx, dy];
+  const movers = drag.start.map(s => s.it);
+  if (!movers.length) return [dx, dy];
+  // group bounding box at proposed position
+  const box = movers.map(s => aabb({ ...s, x: drag.start.find(t => t.it === s).x + dx, y: drag.start.find(t => t.it === s).y + dy }))
+    .reduce((a, b) => [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[2], b[2]), Math.max(a[3], b[3])]);
+  if (S.view.snap) {
+    const cx = (box[0] + box[2]) / 2, cy = (box[1] + box[3]) / 2;
+    dx += Math.round(cx / 5) * 5 - cx; dy += Math.round(cy / 5) * 5 - cy;
+    box[0] += Math.round(cx / 5) * 5 - cx; box[2] += Math.round(cx / 5) * 5 - cx; box[1] += Math.round(cy / 5) * 5 - cy; box[3] += Math.round(cy / 5) * 5 - cy;
+  }
+  const thr = 7 / cam.s, guides = [];
+  const others = floorItems().filter(o => !S.sel.has(o.id));
+  const xs = [box[0], (box[0] + box[2]) / 2, box[2]], ys = [box[1], (box[1] + box[3]) / 2, box[3]];
+  let bx = null, by = null;
+  for (const o of others) {
+    const b = aabb(o), oxs = [b[0], (b[0] + b[2]) / 2, b[2]], oys = [b[1], (b[1] + b[3]) / 2, b[3]];
+    for (const a of xs) for (const v of oxs) { const d = v - a; if (Math.abs(d) < thr && (!bx || Math.abs(d) < Math.abs(bx.d))) bx = { d, v, a: Math.min(b[1], box[1]), b: Math.max(b[3], box[3]) }; }
+    for (const a of ys) for (const v of oys) { const d = v - a; if (Math.abs(d) < thr && (!by || Math.abs(d) < Math.abs(by.d))) by = { d, v, a: Math.min(b[0], box[0]), b: Math.max(b[2], box[2]) }; }
+  }
+  if (bx) { dx += bx.d; guides.push({ axis: 'x', v: bx.v, a: bx.a, b: bx.b }); }
+  if (by) { dy += by.d; guides.push({ axis: 'y', v: by.v, a: by.a, b: by.b }); }
+  // pull against walls when a single upright piece is close to one
+  if (movers.length === 1 && movers[0].rot % 90 === 0) {
+    const it = movers[0], probe = { ...it, x: drag.start[0].x + dx, y: drag.start[0].y + dy };
+    const bb = aabb(probe), wthr = 12 / cam.s + 4;
+    const near = (x, y, ux, uy) => { for (let t = 0; t <= wthr; t += 1) { const c = cell(it.f, x + ux * t, y + uy * t); if (c >= 3) return t; } return null; };
+    const cxm = (bb[0] + bb[2]) / 2, cym = (bb[1] + bb[3]) / 2;
+    const L1 = near(bb[0] - 0.5, cym, -1, 0), R1 = near(bb[2] + 0.5, cym, 1, 0), T1 = near(cxm, bb[1] - 0.5, 0, -1), B1 = near(cxm, bb[3] + 0.5, 0, 1);
+    if (!bx) { if (L1 != null && (R1 == null || L1 <= R1)) dx -= L1; else if (R1 != null) dx += R1; }
+    if (!by) { if (T1 != null && (B1 == null || T1 <= B1)) dy -= T1; else if (B1 != null) dy += B1; }
+  }
+  drag.guides = guides;
+  return [dx, dy];
+}
