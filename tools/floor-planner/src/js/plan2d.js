@@ -108,16 +108,31 @@ function fitArea() {
     const w = b[2] * s, h = b[3] * s, x = clamp(svgW / 2 - w / 2, l, r - w), y = clamp(svgH / 2 - h / 2, t, btm - h);
     return { s, x, y, off: Math.hypot(x + w / 2 - svgW / 2, y + h / 2 - svgH / 2) };
   };
-  const opts = [];
-  for (let c = 0; c < 4 ** ch.length; c++) {
-    let l = M, t = M, r = svgW - M, btm = svgH - M, k = c;
-    for (const [x0, y0, x1, y1] of ch) {
-      const side = k % 4; k = Math.floor(k / 4);
+  // sides[i]: where the floor goes relative to chrome box i (0 below it, 1 above, 2 right of it, 3 left);
+  // a box without a side yet is ignored
+  const area = sides => {
+    let l = M, t = M, r = svgW - M, btm = svgH - M;
+    ch.forEach(([x0, y0, x1, y1], i) => {
+      const side = sides[i];
+      if (side == null) return;
       if (side === 0) t = Math.max(t, y1 + G); else if (side === 1) btm = Math.min(btm, y0 - G);
       else if (side === 2) l = Math.max(l, x1 + G); else r = Math.min(r, x0 - G);
+    });
+    return r - l < 40 || btm - t < 40 ? null : place(Math.min((r - l) / b[2], (btm - t) / b[3]), l, t, r, btm);
+  };
+  const opts = [];
+  if (ch.length <= 4) {
+    // the pane has three floats today: 4^3 = 64 combinations, all tried
+    for (let c = 0; c < 4 ** ch.length; c++) { const sides = ch.map((_, i) => Math.floor(c / 4 ** i) % 4), o = area(sides); if (o) opts.push(o); }
+  } else {
+    // more chrome than that (4^n grows fast): choose each box's side greedily, best scale so far
+    const sides = [];
+    for (let i = 0; i < ch.length; i++) {
+      let pick = 0, bestS = -1;
+      for (let s4 = 0; s4 < 4; s4++) { const o = area([...sides, s4]); if (o && o.s > bestS) { bestS = o.s; pick = s4; } }
+      sides.push(pick);
     }
-    if (r - l < 40 || btm - t < 40) continue;
-    opts.push(place(Math.min((r - l) / b[2], (btm - t) / b[3]), l, t, r, btm));
+    const o = area(sides); if (o) opts.push(o);
   }
   const top = Math.max(0, ...opts.map(o => o.s));
   // no room clear of the chrome (a tiny pane): fit to the whole pane
@@ -224,19 +239,34 @@ function setHover(id) { if (id !== hoverId) { hoverId = id; renderDynamic(); } }
 function renderDynamic() {
   renderBase();
   const k = 1 / cam.s;
+  // note pins (drawn on top of everything) are obstacles: a room label under one moves to the
+  // nearest clear spot within its room; item labels under one are hidden
+  const F = PLAN[S.view.floor];
+  const pins = layout().notes.filter(n => n.f === S.view.floor).map(n => [n.x - 13 * k, n.y - 34 * k, n.x + 13 * k, n.y + k]);
   // room labels (screen-size text); they always show and their boxes block item labels
   let lab = '';
-  const taken = [];
+  const taken = [...pins];
   const RL = '700 12px Manrope,system-ui,sans-serif', RS = '500 10.5px Manrope,system-ui,sans-serif', IL = '700 10.5px Manrope,system-ui,sans-serif';
-  for (const l of PLAN[S.view.floor].labels) {
+  for (const l of F.labels) {
     const m = /([\d.]+) × ([\d.]+)/.exec(l.dims), area = m ? ` · ${(m[1] * m[2]).toFixed(1)} m²` : '';
-    const big = l.dims && cam.s > 0.25, y = l.y - (big ? 3 * k : -4 * k);
-    lab += `<text class="rl" x="${l.x}" y="${y}" style="font-size:${12 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(l.n)}</text>`;
-    taken.push(labelBox(l.n, RL, l.x, y, k));
-    if (big) {
-      lab += `<text class="rs" x="${l.x}" y="${l.y + 11 * k}" style="font-size:${10.5 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(l.dims + area)}</text>`;
-      taken.push(labelBox(l.dims + area, RS, l.x, l.y + 11 * k, k));
+    const big = l.dims && cam.s > 0.25, sub = big ? l.dims + area : '';
+    const boxes = (dx, dy) => {
+      const b = [labelBox(l.n, RL, l.x + dx, l.y - (big ? 3 * k : -4 * k) + dy, k)];
+      if (big) b.push(labelBox(sub, RS, l.x + dx, l.y + 12 * k + dy, k));
+      return b;
+    };
+    // a moved label keeps its centre in its room and clears the pins and the room labels placed so far
+    const room = l.area >= 0 && F.areas[l.area] ? F.areas[l.area].p : null;
+    const fits = (dx, dy) => boxes(dx, dy).every(b => !taken.some(p => boxesHit(b, p)) && (!room || pointInPoly((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, room)));
+    let dx = 0, dy = 0;
+    if (pins.length && boxes(0, 0).some(b => pins.some(p => boxesHit(b, p)))) {
+      search: for (const sx of [0, 1, -1, 2, -2]) for (const sy of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8]) {
+        if ((sx || sy) && fits(sx * 20 * k, sy * 12 * k)) { dx = sx * 20 * k; dy = sy * 12 * k; break search; }
+      }
     }
+    lab += `<text class="rl" x="${l.x + dx}" y="${l.y - (big ? 3 * k : -4 * k) + dy}" style="font-size:${12 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(l.n)}</text>`;
+    if (big) lab += `<text class="rs" x="${l.x + dx}" y="${l.y + 12 * k + dy}" style="font-size:${10.5 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(sub)}</text>`;
+    taken.push(...boxes(dx, dy));
   }
   // item labels: hovered and selected pieces always; the rest by size, largest first, and only
   // where they clear the room labels and the item labels already placed

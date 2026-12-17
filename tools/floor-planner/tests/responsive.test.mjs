@@ -53,6 +53,22 @@ export async function compactHeaderUsesShortLabels() {
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
+export async function layoutNameShownOnTabletWidths() {
+  const { page, errors } = await open({ viewport: { width: 768, height: 1024 } });
+  await page.evaluate(n => { planner.layout().name = n; planner.renderAll(); }, LONG_NAME);
+  for (const w of [640, 768]) {
+    await page.setViewportSize({ width: w, height: 1024 }); await page.waitForTimeout(80);
+    const ln = await page.evaluate(() => { const s = document.getElementById('layoutName'), r = s.getBoundingClientRect(); return { w: r.width, cut: s.scrollWidth > s.clientWidth, ell: getComputedStyle(s).textOverflow }; });
+    assert(ln.w >= 40 && ln.cut && ln.ell === 'ellipsis', `${w}: layout name shown and ellipsised ${JSON.stringify(ln)}`);
+    const { vw, top, boxes } = await headerBoxes(page);
+    const bad = [];
+    for (const b of boxes) if (b.l < -0.5 || b.r > vw + 0.5 || b.t < top.t - 0.5 || b.b > top.b + 0.5) bad.push(b.id + ' outside');
+    for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) if (hit(boxes[i], boxes[j])) bad.push(boxes[i].id + ' overlaps ' + boxes[j].id);
+    assert.equal(bad.join('; '), '', `${w}: header overlaps`);
+  }
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
 /* The floors and the Plan/3D switch can be tapped: their centres hit the buttons themselves. */
 const tappable = page => page.evaluate(() => [...document.querySelectorAll('#floors button, .modes button')].filter(b => b.getClientRects().length).map(b => {
   const r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2);
@@ -96,6 +112,8 @@ export async function phoneReachesEveryFeature() {
   assert.equal(await page.evaluate(() => planner.state.project.name), 'Our house', 'project renamed from the More menu');
   await more('[data-more="split"]');
   assert.equal(await page.evaluate(() => planner.state.view.mode), 'split', 'Split from the More menu');
+  await more('[data-more="split"]');
+  assert.equal(await page.evaluate(() => planner.state.view.mode), '2d', 'Split again goes back to Plan');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
@@ -141,6 +159,32 @@ export async function touchTargetsOnIphone() {
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
+export async function scrollersShowEdgeFades() {
+  const { page, errors } = await open({ device: devices['iPhone 13'] });
+  const fade = sel => page.evaluate(s => { const e = document.querySelector(s); return { s: e.classList.contains('fade-s'), e: e.classList.contains('fade-e'), mask: getComputedStyle(e).webkitMaskImage || getComputedStyle(e).maskImage, after: getComputedStyle(e, '::after').backgroundImage }; }, sel);
+  let f = await fade('#planTools');
+  assert(!f.s && f.e && /gradient/.test(f.mask), 'toolbar fades at the end only: ' + JSON.stringify(f));
+  await page.evaluate(() => { const t = document.getElementById('planTools'); t.scrollLeft = t.scrollWidth; });
+  await page.waitForTimeout(100);
+  f = await fade('#planTools');
+  assert(f.s && !f.e, 'scrolled to the end: fades at the start only ' + JSON.stringify(f));
+  await page.tap('#moreBtn'); await page.waitForTimeout(100);
+  const over = await page.evaluate(() => { const m = document.getElementById('moreMenu'); return m.scrollHeight > m.clientHeight + 1; });
+  f = await fade('#moreMenu');
+  assert.equal(f.e, over, 'More menu fades at the bottom when it overflows');
+  if (over) assert(/gradient/.test(f.after), 'bottom fade drawn: ' + f.after);
+  assert.equal(f.s, false, 'no fade at the top before scrolling');
+  if (over) {
+    await page.evaluate(() => { const m = document.getElementById('moreMenu'); m.scrollTop = m.scrollHeight; });
+    await page.waitForTimeout(100);
+    f = await fade('#moreMenu');
+    assert(f.s && !f.e, 'More menu scrolled to the end ' + JSON.stringify(f));
+  }
+  // a header row that fits has no fade
+  assert.equal(JSON.stringify(await fade('.views')).includes('"s":false,"e":false'), true, 'floors row fits: no fade');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
 /* Boxes of the floor's drawing and of the plan pane's floating chrome at the current camera. */
 const fitState = page => page.evaluate(() => {
   const F = planner.state.view.floor, cam = planner.cam, svg = document.getElementById('plan').getBoundingClientRect();
@@ -174,6 +218,22 @@ export async function fitAvoidsFloatingChrome() {
     await fitClear(page, `${w}×${h} ${mode}`);
     assert.equal(errors.join('\n'), '', 'page errors');
   }
+}
+
+export async function fitWithManyFloatsStaysClear() {
+  // more chrome than the exhaustive search covers: the greedy fallback still keeps the floor clear
+  const { page, errors } = await open({ viewport: { width: 1440, height: 900 } });
+  await page.evaluate(() => {
+    const pane = document.getElementById('planPane');
+    for (const [l, t] of [[12, 300], [600, 12], [420, 700]]) {
+      const f = document.createElement('div'); f.className = 'float'; f.style.cssText = `left:${l}px;top:${t}px`;
+      f.innerHTML = '<div style="width:90px;height:60px;background:#f00"></div>'; pane.append(f);
+    }
+  });
+  await page.setViewportSize({ width: 1441, height: 900 }); await page.waitForTimeout(100);
+  assert.equal(await page.evaluate(() => document.querySelectorAll('#planPane > .float').length), 6, 'six floats');
+  await fitClear(page, '6 floats');
+  assert.equal(errors.join('\n'), '', 'page errors');
 }
 
 export async function minimapAndToolbarAdapt() {
@@ -214,6 +274,18 @@ export async function planLabelsNeverOverlap() {
     const r = await labelOverlaps(page);
     assert(r.n > 4, 'labels drawn');
     assert.equal(r.out.join('; '), '', `${w}: overlapping plan labels on the ground floor at fit`);
+    // note pins sit on top; no room label is left underneath one
+    const under = await page.evaluate(() => {
+      const pins = [...document.querySelectorAll('#lyNotes .pin')].map(p => p.getBoundingClientRect());
+      const out = [];
+      for (const t of document.querySelectorAll('#lyLabels .rl, #lyLabels .rs')) {
+        const a = t.getBoundingClientRect();
+        for (const b of pins) if (Math.min(a.right, b.right) - Math.max(a.left, b.left) > 1 && Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top) > 1) out.push(t.textContent);
+      }
+      return { pins: pins.length, out };
+    });
+    assert(under.pins >= 2, 'note pins drawn');
+    assert.equal(under.out.join('; '), '', `${w}: room labels under note pins`);
     if (w !== 1440) { assert.equal(errors.join('\n'), '', 'page errors'); continue; }
     // a piece whose label is hidden shows it on hover and on selection
     const hidden = await page.evaluate(() => {
@@ -260,6 +332,16 @@ export async function toastsStayOffDialogs() {
     await page.evaluate(() => { planner.toast('Code copied'); planner.toast('Second message'); });
     s = await modalAndToasts(page);
     assert(s.toasts.length >= 1 && s.toasts.every(t => !hit(t, s.m) && t.t >= 0), `${w}: toasts clear of the Help dialog ${JSON.stringify(s)}`);
+    // the dialog or the window changes size: the toasts follow
+    await page.setViewportSize({ width: w, height: h - 120 }); await page.waitForTimeout(150);
+    s = await modalAndToasts(page);
+    assert(s.toasts.length >= 1 && s.toasts.every(t => !hit(t, s.m) && t.t >= 0), `${w}: toasts clear after a resize ${JSON.stringify(s)}`);
+    await page.evaluate(() => { document.getElementById('modalBody').style.height = '40px'; });
+    await page.waitForTimeout(150);
+    s = await modalAndToasts(page);
+    const gapAbove = Math.min(...s.toasts.map(t => s.m.t - t.b));
+    assert(s.toasts.every(t => !hit(t, s.m)) && gapAbove < 40, `${w}: toasts follow a dialog that shrinks ${JSON.stringify(s)}`);
+    await page.evaluate(() => { document.getElementById('modalBody').style.height = ''; });
     await page.keyboard.press('Escape');
     const back = await page.evaluate(() => getComputedStyle(document.getElementById('toasts')).top);
     assert.equal(await page.evaluate(() => document.getElementById('toasts').style.top), '', 'toasts return to the bottom when the dialog closes: ' + back);

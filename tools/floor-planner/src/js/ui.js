@@ -41,6 +41,18 @@ function toast(msg) {
   $('toasts').append(t); setTimeout(() => t.remove(), 2600);
   placeToasts();
 }
+/* A scroller shows a fade at each edge with more content beyond it (.fade-s start, .fade-e end);
+ * the More menu scrolls down, the others sideways. */
+function syncFade(el) {
+  const v = el.classList.contains('more');
+  const pos = v ? el.scrollTop : el.scrollLeft, size = v ? el.clientHeight : el.clientWidth, all = v ? el.scrollHeight : el.scrollWidth;
+  el.classList.toggle('fade-s', pos > 1); el.classList.toggle('fade-e', pos + size < all - 1);
+}
+function bindFade(el) {
+  el.addEventListener('scroll', () => syncFade(el), { passive: true });
+  const ro = new ResizeObserver(() => syncFade(el)); ro.observe(el);
+  for (const c of el.children) ro.observe(c);
+}
 /* While a dialog is open the toasts sit just above it (only the newest if the room runs out),
  * never over it; otherwise they go back to their place above the status bar. */
 function placeToasts() {
@@ -484,7 +496,7 @@ function popMenu(m, b, render, open, refocus) {
   if (open) menuFocus(m, 0); else if (refocus && was) b.focus();
 }
 function toggleMenu(open, refocus) { popMenu($('layoutMenu'), $('layoutBtn'), renderLayoutMenu, open, refocus); }
-function moreMenu(open, refocus) { popMenu($('moreMenu'), $('moreBtn'), renderMoreMenu, open, refocus); }
+function moreMenu(open, refocus) { popMenu($('moreMenu'), $('moreBtn'), renderMoreMenu, open, refocus); syncFade($('moreMenu')); }
 /* What the header has no room for at 980 px and below; .ph entries only on phones (≤560 px),
  * where the Layouts, List & budget and Help buttons are gone from the header. */
 function renderMoreMenu() {
@@ -516,7 +528,7 @@ function bindLayoutMenu() {
   $('moreMenu').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     moreMenu(false, true);
-    const a = { rename: renameProject, split: () => setMode('split'), list: listDialog, palette: paletteDialog, help: shortcutsDialog }[b.dataset.more];
+    const a = { rename: renameProject, split: () => setMode(S.view.mode === 'split' ? '2d' : 'split'), list: listDialog, palette: paletteDialog, help: shortcutsDialog }[b.dataset.more];
     if (a) a(); else layoutAction(b);
   });
 }
@@ -793,6 +805,10 @@ function bindUI() {
   for (const b of document.querySelectorAll('[data-close-drawer]')) b.onclick = () => setDrawer(null);
   NARROW.addEventListener('change', () => { moreMenu(false); if (NARROW.matches) syncScrim(); else setDrawer(null); });
   syncScrim();
+  // toasts follow the dialog when it or the window changes size
+  new ResizeObserver(placeToasts).observe($('modal'));
+  addEventListener('resize', placeToasts);
+  for (const el of [$('planTools'), $('moreMenu'), document.querySelector('.views')]) bindFade(el);
 
   // library
   for (const b of document.querySelectorAll('[data-lib]')) b.onclick = () => { LIB.tab = b.dataset.lib; renderLibrary(); };

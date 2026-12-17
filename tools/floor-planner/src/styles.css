@@ -82,7 +82,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .menu hr{border:0;border-top:1px solid var(--line);margin:6px 2px}
 .menu .mh{font-size:11.5px;font-weight:700;color:var(--faint);padding:6px 10px 4px}
 /* The More menu holds what the header has no room for: entries marked .ph only on phones. */
-.menu.more{position:fixed;top:calc(var(--toph) - 4px);right:8px;width:min(300px,calc(100vw - 16px));max-height:calc(100dvh - var(--toph) - 12px);overflow:auto;overscroll-behavior:contain}
+.menu.more{position:fixed;top:calc(var(--toph) - 4px);right:8px;width:min(300px,calc(100vw - 16px));max-height:calc(100dvh - var(--toph) - var(--stath) - 8px);overflow:auto;overscroll-behavior:contain}
 .menu.more .ph{display:none}
 
 /* ---------- panels ---------- */
@@ -185,6 +185,14 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 /* the padding leaves room for the buttons' shadows inside the scroller */
 .toolbar.compact{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;left:0;right:0;padding:0 12px 24px}
 .toolbar.compact::-webkit-scrollbar{display:none}
+/* Scrollers fade at an edge that has more content beyond it (classes set by syncFade). */
+.fade-s,.fade-e{--fs:0px;--fe:0px;-webkit-mask-image:linear-gradient(var(--fdir,to right),transparent 0,#000 var(--fs),#000 calc(100% - var(--fe)),transparent 100%);mask-image:linear-gradient(var(--fdir,to right),transparent 0,#000 var(--fs),#000 calc(100% - var(--fe)),transparent 100%)}
+.fade-s{--fs:28px}.fade-e{--fe:28px}
+/* the More menu has a panel behind its items: it fades with sticky gradients instead of a mask */
+.menu.more{-webkit-mask-image:none;mask-image:none}
+.menu.more.fade-s::before,.menu.more.fade-e::after{content:"";display:block;position:sticky;height:32px;pointer-events:none;z-index:1}
+.menu.more.fade-s::before{top:-6px;margin:-6px -6px -26px;background:linear-gradient(var(--panel),transparent)}
+.menu.more.fade-e::after{bottom:-6px;margin:-26px -6px -6px;background:linear-gradient(transparent,var(--panel))}
 .toolbar.compact>*{flex:none}
 .toolbar.compact .seg button{padding:0 8px}
 .toolbar.compact .toggles button svg{display:block}
@@ -330,7 +338,6 @@ kbd{font:700 12px var(--font);background:var(--panel2);border:1px solid var(--li
   #exportBtn{padding:0 10px}
 }
 @media (max-width:760px){
-  .lname{display:none}
   #layoutBtn{padding:0 10px}
 }
 @media (max-width:560px){
