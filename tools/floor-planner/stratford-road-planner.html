@@ -25,6 +25,7 @@
   --r:10px;--rs:7px;
   --shadow:0 1px 2px rgba(16,20,24,.06),0 8px 24px rgba(16,20,24,.08);
   --font:Manrope,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --toph:56px;--stath:30px;
 }
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -38,14 +39,23 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 :focus-visible{outline:2px solid var(--info);outline-offset:2px}
 
 /* ---------- app grid ---------- */
-.app{height:100dvh;display:grid;grid-template-columns:288px minmax(0,1fr) 320px;grid-template-rows:56px minmax(0,1fr) 30px;grid-template-areas:"top top top" "left stage right" "status status status"}
+.app{height:100dvh;display:grid;grid-template-columns:288px minmax(0,1fr) 320px;grid-template-rows:var(--toph) minmax(0,1fr) var(--stath);grid-template-areas:"top top top" "left stage right" "status status status"}
 .app.no-left{grid-template-columns:0 minmax(0,1fr) 320px}
 .top{grid-area:top;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--panel);border-bottom:1px solid var(--line);z-index:5}
-.brand{display:flex;align-items:center;gap:8px;min-width:150px;flex:0 1 230px}
+/* Header: controls keep their size; only the project name and the layout name give way, and
+ * narrower screens collapse labels and move controls into the More menu (see responsive). */
+.top>*{flex:none}
+.brand{display:flex;align-items:center;gap:8px;min-width:110px;flex:0 1 230px}
 .mark{width:26px;height:26px;stroke:none;color:var(--ink);flex:none}
 .projname{border:1px solid transparent;background:transparent;border-radius:6px;padding:5px 6px;font-weight:800;font-size:15px;letter-spacing:-.01em;width:100%}
 .projname:hover{border-color:var(--line)}.projname:focus{border-color:var(--line2);outline:none;background:var(--panel2)}
-.spacer{flex:1}
+.spacer{flex:1 1 0}
+.top .layoutwrap{flex:0 1 auto;display:flex}
+#layoutBtn{max-width:100%}
+.lname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}
+.views{display:flex;gap:8px;align-items:center}
+.views>.seg{flex:none}
+.morewrap{display:none}
 .grp{display:flex;gap:2px}
 
 /* buttons */
@@ -82,6 +92,9 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .menu .mi small{margin-left:auto;color:var(--faint);font-weight:500}
 .menu hr{border:0;border-top:1px solid var(--line);margin:6px 2px}
 .menu .mh{font-size:11.5px;font-weight:700;color:var(--faint);padding:6px 10px 4px}
+/* The More menu holds what the header has no room for: entries marked .ph only on phones. */
+.menu.more{position:fixed;top:calc(var(--toph) - 4px);right:8px;width:min(300px,calc(100vw - 16px));max-height:calc(100dvh - var(--toph) - 12px);overflow:auto;overscroll-behavior:contain}
+.menu.more .ph{display:none}
 
 /* ---------- panels ---------- */
 .panel{background:var(--panel);display:flex;flex-direction:column;overflow:hidden;z-index:4}
@@ -109,7 +122,9 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .qty{font-size:11.5px;font-weight:800;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
 .qty.zero{color:var(--faint)}
 .badge{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;border-radius:999px;padding:1px 8px 1px 6px;background:var(--panel2);border:1px solid var(--line)}
-.badge::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.badge::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+/* on library cards: short text (the full text is the title), one line, small radius */
+.cmeta .badge{font-size:11px;border-radius:5px;padding:0 6px 0 5px;gap:4px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 /* badge text a shade darker than the status colours in light mode, for 4.5:1 on --panel2 */
 .badge.verified{color:light-dark(#1a7a50,#4cc38a)}.badge.estimate{color:light-dark(#975800,#f0a73a)}.badge.check{color:light-dark(#b83a2a,#ff6b5b)}
 .pfoot{border-top:1px solid var(--line);padding:10px 12px 12px}
@@ -175,6 +190,16 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .toolbar .seg{background:var(--panel)}
 .toolbar .seg button{height:32px}
 .toggles button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
+.toggles button svg{display:none}
+/* A plan pane under about 700 px: the toggles show icons (names stay for screen readers and in the
+ * tooltips) and the toolbar keeps to one row, scrolling sideways if it still does not fit. */
+/* the padding leaves room for the buttons' shadows inside the scroller */
+.toolbar.compact{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;left:0;right:0;padding:0 12px 24px}
+.toolbar.compact::-webkit-scrollbar{display:none}
+.toolbar.compact>*{flex:none}
+.toolbar.compact .seg button{padding:0 8px}
+.toolbar.compact .toggles button svg{display:block}
+.toolbar.compact .toggles .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .opacity,.swatch{display:inline-flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:9px;height:36px;padding:0 10px;font-size:12.5px;font-weight:700;color:var(--muted)}
 .opacity input{width:90px;accent-color:var(--ink)}
 .swatch input{width:28px;height:24px;border:0;padding:0;background:none;cursor:pointer}
@@ -229,7 +254,8 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .scrim{position:fixed;inset:0;background:rgba(10,12,14,.42);z-index:40}
 /* behind an open drawer (z-index 4) and the header, over the stage */
 .scrim.drawer{z-index:3;background:rgba(10,12,14,.28)}
-.modal{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(760px,calc(100vw - 24px));max-height:calc(100dvh - 40px);display:flex;flex-direction:column;background:var(--panel);border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.3);z-index:41;overflow:hidden}
+/* the room above and below a dialog is left for toasts */
+.modal{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(760px,calc(100vw - 24px));max-height:calc(100dvh - 120px);display:flex;flex-direction:column;background:var(--panel);border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.3);z-index:41;overflow:hidden}
 .modal:focus{outline:none}
 .modal.wide{width:min(1100px,calc(100vw - 24px))}
 .modal.narrow{width:min(440px,calc(100vw - 24px))}
@@ -265,7 +291,7 @@ kbd{font:700 12px var(--font);background:var(--panel2);border:1px solid var(--li
 .codebox{width:100%;min-height:120px;border:1px solid var(--line2);border-radius:8px;padding:10px;font:12px/1.4 ui-monospace,Menlo,monospace;background:var(--panel2);word-break:break-all}
 .about p{margin:0 0 10px;color:var(--muted);font-size:13.5px}
 
-.toasts{position:fixed;bottom:44px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;z-index:60;align-items:center;pointer-events:none}
+.toasts{position:fixed;bottom:calc(var(--stath) + 14px);left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);display:flex;flex-direction:column;gap:8px;z-index:60;align-items:center;pointer-events:none}
 .toast{background:var(--ink);color:var(--panel);padding:9px 14px;border-radius:9px;font-weight:650;font-size:13px;box-shadow:var(--shadow);animation:tin .18s ease-out}
 @keyframes tin{from{opacity:0;transform:translateY(6px)}}
 
@@ -273,37 +299,82 @@ kbd{font:700 12px var(--font);background:var(--panel2);border:1px solid var(--li
 .dhead{display:none}
 .printsheet{display:none}
 
-/* ---------- responsive ---------- */
+/* ---------- responsive ----------
+ * ≤1320 List & budget is icon-only; ≤1180 compact header (floor codes only, short layout name);
+ * ≤980 drawers, and the floors and views get a second header row with the rest in the More menu;
+ * ≤560 (phones) Layouts, List & budget and Help move into the More menu too. */
+@media (max-width:1320px){
+  #listBtn .lbl{display:none}
+  #listBtn{padding:0 10px}
+}
 @media (max-width:1180px){
   .app{grid-template-columns:260px minmax(0,1fr) 290px}
   .toggles button{padding:0 8px}
+  .floors .fl-long{display:none}
+  .lname{max-width:110px}
+  .brand{min-width:90px}
+}
+/* the overview map gives way to the plan on smaller screens and short stages (stage < 600 px) */
+@media (max-width:1180px),(max-height:685px){
+  .minimap{display:none}
 }
 @media (max-width:980px){
+  :root{--toph:96px}
   .app,.app.no-left{grid-template-columns:minmax(0,1fr);grid-template-areas:"top" "stage" "status"}
-  .panel{position:fixed;top:56px;bottom:30px;width:min(340px,88vw);box-shadow:var(--shadow);transition:transform .2s ease}
+  .top{flex-wrap:wrap;align-content:space-evenly;row-gap:0;padding:0 10px}
+  .views{order:10;flex:0 0 100%;overflow-x:auto;scrollbar-width:none}
+  .views::-webkit-scrollbar{display:none}
+  /* centred, but scrolls from the start if it ever overflows */
+  .views>:first-child{margin-left:auto}.views>:last-child{margin-right:auto}
+  .panel{position:fixed;top:var(--toph);bottom:var(--stath);width:min(340px,88vw);box-shadow:var(--shadow);transition:transform .2s ease}
   .panel.left{left:0;transform:translateX(-102%)}
   .panel.right{right:0;transform:translateX(102%)}
   .app.show-left .panel.left,.app.show-right .panel.right{transform:none}
   .only-narrow{display:inline-grid}
+  .morewrap{display:block}
   .dhead{display:flex;align-items:center;justify-content:space-between;padding:8px 8px 0 16px;font-weight:800;font-size:13px;color:var(--muted)}
   .hide-narrow{display:none!important}
   .stage.split{grid-template-columns:minmax(0,1fr);grid-template-rows:1fr 1fr}
   .split .view3d-pane{border-left:0;border-top:1px solid var(--line)}
-  .brand{flex:0 1 auto;min-width:0}.projname{display:none}
-  .floors button{padding:0 8px;min-width:32px}
-  .minimap{display:none}
+  .brand{flex:none;min-width:0}.projname{display:none}
+  .floors button{padding:0 8px;min-width:34px}
+  #exportBtn{padding:0 10px}
+}
+@media (max-width:760px){
+  .lname{display:none}
+  #layoutBtn{padding:0 10px}
 }
 @media (max-width:560px){
-  .top{gap:4px;padding:0 6px}
-  .modes button{padding:0 8px}
-  #listBtn,#layoutBtn{display:none}
+  .top{column-gap:4px;padding:0 6px}
+  .modes button{padding:0 10px}
+  .top .layoutwrap,#listBtn,#helpBtn{display:none}
+  .menu.more div.ph{display:block}.menu.more .mi.ph{display:flex}
   .status #cursorPos,.status #selInfo{display:none}
   .totals{grid-template-columns:repeat(2,minmax(0,1fr))}
   .kbd{grid-template-columns:1fr}
   .bl{display:none}
 }
+@media (max-width:360px){
+  .brand{display:none}
+}
+/* touch: 44 px targets; chips are 36 px with a 44 px hit area */
 @media (pointer:coarse){
-  .seg button{height:40px}.toolbar .seg button{height:40px}.icon{width:44px;height:44px}.btn{height:42px}
+  :root{--stath:44px}
+  .seg button,.toolbar .seg button{height:44px;min-width:44px;justify-content:center}
+  .icon{width:44px;height:44px}
+  .btn{height:44px;min-width:44px;justify-content:center}
+  .projname{height:44px}
+  .zoom #zoomFit{min-width:60px}
+  .warn{height:44px;padding:0 10px}
+  .menu .mi{min-height:44px}
+  .ptabs button{min-height:44px}
+  .psearch input{height:44px}
+  .chips{gap:10px 8px}
+  .chip{position:relative;min-height:36px}
+  .chip::after{content:"";position:absolute;left:-1px;right:-1px;top:-5px;bottom:-5px}
+}
+@media (pointer:coarse) and (max-width:980px){
+  :root{--toph:112px}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media print{
@@ -327,25 +398,31 @@ kbd{font:700 12px var(--font);background:var(--panel2);border:1px solid var(--li
       <input id="projName" class="projname" aria-label="Project name" spellcheck="false">
     </div>
     <button class="icon only-narrow" id="toggleLeft" type="button" aria-label="Show library" aria-controls="leftPanel" aria-expanded="false" title="Library"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h10"/></svg></button>
-    <nav id="floors" class="seg floors" aria-label="Floors"></nav>
-    <div class="seg modes" role="group" aria-label="View">
-      <button type="button" data-mode="2d" aria-pressed="true">Plan</button>
-      <button type="button" data-mode="split" class="hide-narrow">Split</button>
-      <button type="button" data-mode="3d">3D</button>
+    <div class="views">
+      <nav id="floors" class="seg floors" aria-label="Floors"></nav>
+      <div class="seg modes" role="group" aria-label="View">
+        <button type="button" data-mode="2d" aria-pressed="true">Plan</button>
+        <button type="button" data-mode="split" class="hide-narrow">Split</button>
+        <button type="button" data-mode="3d">3D</button>
+      </div>
     </div>
     <div class="spacer"></div>
     <div class="grp">
       <button class="icon" id="undoBtn" type="button" title="Undo (Ctrl/⌘ Z)" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
       <button class="icon" id="redoBtn" type="button" title="Redo (Shift Ctrl/⌘ Z)" aria-label="Redo"><svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5"/><path d="M20 9H10a6 6 0 0 0 0 12h3"/></svg></button>
     </div>
-    <div class="menuwrap">
-      <button class="btn ghost" id="layoutBtn" type="button" aria-haspopup="menu" aria-expanded="false"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span id="layoutName" class="hide-narrow">Layout</span></button>
+    <div class="menuwrap layoutwrap">
+      <button class="btn ghost" id="layoutBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-label="Layouts"><svg viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span id="layoutName" class="lname">Layout</span></button>
       <div class="menu" id="layoutMenu" role="menu" hidden></div>
     </div>
-    <button class="btn ghost" id="listBtn" type="button"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg><span class="hide-narrow">List &amp; budget</span></button>
-    <button class="btn primary" id="exportBtn" type="button"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><span class="hide-narrow">Export</span></button>
+    <button class="btn ghost" id="listBtn" type="button" aria-label="List &amp; budget" title="List &amp; budget"><svg viewBox="0 0 24 24"><path d="M9 6h11M9 12h11M9 18h11M4 6h.01M4 12h.01M4 18h.01"/></svg><span class="lbl">List &amp; budget</span></button>
+    <button class="btn primary" id="exportBtn" type="button" aria-label="Export"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><span class="hide-narrow">Export</span></button>
     <button class="icon hide-narrow" id="paletteBtn" type="button" title="Command palette (Ctrl/⌘ K)" aria-label="Command palette"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
     <button class="icon" id="helpBtn" type="button" title="Shortcuts and help (?)" aria-label="Help"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/></svg></button>
+    <div class="menuwrap morewrap">
+      <button class="icon" id="moreBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu" aria-label="More" title="More"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></svg></button>
+      <div class="menu more" id="moreMenu" role="menu" aria-label="More" hidden></div>
+    </div>
     <button class="icon only-narrow" id="toggleRight" type="button" aria-label="Show details" aria-controls="rightPanel" aria-expanded="false" title="Details"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg></button>
   </header>
 
@@ -363,7 +440,7 @@ kbd{font:700 12px var(--font);background:var(--panel2);border:1px solid var(--li
 
   <main class="stage" id="stage">
     <section class="pane plan-pane" id="planPane" aria-label="Floor plan">
-      <div class="toolbar float tl" role="toolbar" aria-label="Plan tools">
+      <div class="toolbar float tl" id="planTools" role="toolbar" aria-label="Plan tools">
         <div class="seg tools">
           <button type="button" data-tool="select" aria-pressed="true" title="Select and move (V)"><svg viewBox="0 0 24 24"><path d="m5 3 14 8-6 2-3 6z"/></svg><span class="sr">Select</span></button>
           <button type="button" data-tool="pan" aria-pressed="false" title="Pan (H, or hold Space)"><svg viewBox="0 0 24 24"><path d="M8 13V5.5a1.5 1.5 0 0 1 3 0V12M11 11V4.5a1.5 1.5 0 0 1 3 0V12M14 11.5V6.5a1.5 1.5 0 0 1 3 0V15c0 3.5-2.5 6-6 6h-1c-2.4 0-3.6-1-5-3l-2.3-3.7a1.5 1.5 0 0 1 2.5-1.6L8 15"/></svg><span class="sr">Pan</span></button>
@@ -371,12 +448,12 @@ kbd{font:700 12px var(--font);background:var(--panel2);border:1px solid var(--li
           <button type="button" data-tool="note" aria-pressed="false" title="Pin a note (N)"><svg viewBox="0 0 24 24"><path d="M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg><span class="sr">Note</span></button>
         </div>
         <div class="seg toggles">
-          <button type="button" data-toggle="grid" title="Grid (G)">Grid</button>
-          <button type="button" data-toggle="snap" title="Snapping (S) – hold Alt to bypass">Snap</button>
-          <button type="button" data-toggle="clearances" title="Clearance zones (C)">Clearance</button>
-          <button type="button" data-toggle="dims" title="Live distances to walls (D)">Distances</button>
-          <button type="button" data-toggle="labels" title="Labels (L)">Labels</button>
-          <button type="button" data-toggle="underlay" title="Show the agent's original drawing underneath (O)">Original</button>
+          <button type="button" data-toggle="grid" title="Grid (G)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 9.5h16M4 14.5h16M9.5 4v16M14.5 4v16"/></svg><span class="lbl">Grid</span></button>
+          <button type="button" data-toggle="snap" title="Snapping (S) – hold Alt to bypass"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4v8a6 6 0 0 0 12 0V4h-4v8a2 2 0 0 1-4 0V4z"/><path d="M6 8h4M14 8h4"/></svg><span class="lbl">Snap</span></button>
+          <button type="button" data-toggle="clearances" title="Clearance zones (C)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="7" rx="1"/><path d="M4 15v5h16v-5M8 15l-4 4M13 15l-5 5M18 15l-5 5"/></svg><span class="lbl">Clearance</span></button>
+          <button type="button" data-toggle="dims" title="Live distances to walls (D)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6v12M20 6v12M4 12h16M7.5 9 4.5 12l3 3M16.5 9l3 3-3 3"/></svg><span class="lbl">Distances</span></button>
+          <button type="button" data-toggle="labels" title="Labels (L)"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12V4h8l10 10-8 8z"/><circle cx="7.5" cy="8" r="1.5"/></svg><span class="lbl">Labels</span></button>
+          <button type="button" data-toggle="underlay" title="Show the agent's original drawing underneath (O)"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/></svg><span class="lbl">Original</span></button>
         </div>
         <label class="opacity" id="underlayCtl" hidden>Opacity<input id="underlayOpacity" type="range" min="0.1" max="1" step="0.05"></label>
       </div>
@@ -4079,11 +4156,12 @@ const INVENTORY_ROWS = [
   ['my:floorlamp', 'Zara floor lamp', 'lamp', 30, 30, 160, '#2f3033', 4, 'Placeholder', 'Two metal LED and two adjustable lamps; verify bases.', 'lighting'],
 ];
 
+/* [status class, full text, short text for the library cards] */
 const SOURCE_INFO = {
-  Order: ['verified', 'From order'], Manufacturer: ['verified', 'Manufacturer spec'],
-  Photo: ['estimate', 'Estimated from photo'], Mixed: ['estimate', 'Partly confirmed'],
-  Provisional: ['check', 'Receipt, axes unclear'], Placeholder: ['check', 'Placeholder size'],
-  Measured: ['verified', 'Measured by you'],
+  Order: ['verified', 'From order', 'From order'], Manufacturer: ['verified', 'Manufacturer spec', 'Maker spec'],
+  Photo: ['estimate', 'Estimated from photo', 'Estimated'], Mixed: ['estimate', 'Partly confirmed', 'Partial'],
+  Provisional: ['check', 'Receipt, axes unclear', 'Axes unclear'], Placeholder: ['check', 'Placeholder size', 'Placeholder'],
+  Measured: ['verified', 'Measured by you', 'Measured'],
 };
 
 /* How much space each shape needs to be usable (cm, in front unless noted). */
@@ -4977,9 +5055,50 @@ function applyCam() {
   $('zoomPct').textContent = Math.round(cam.s / fitScale() * 100) + '%';
   drawMinimapView();
 }
-function fitScale() {
-  const F = PLAN[S.view.floor], b = contentBox(F);
-  return Math.min((svgW - 60) / b[2], (svgH - 60) / b[3]);
+function fitScale() { return fitArea().s; }
+/* Where the floor goes at fit: its drawing clears the plan pane's floating chrome (toolbars,
+ * legend, minimap and zoom). Each piece of chrome is kept clear by keeping the floor above, below,
+ * left or right of its rendered box; every combination is tried. The largest scale wins, except
+ * that one within 8% of it that lets the floor sit nearer the middle of the pane is preferred.
+ * Returns {s, x, y}: the scale and the floor's top-left corner in plan pixels. Cached until the
+ * pane, the chrome or the floor changes. */
+let fitMemo = null, chromeVer = 0;
+function chromeBoxes() {
+  const p = $('plan').getBoundingClientRect(), out = [];
+  for (const el of $('planPane').querySelectorAll(':scope > .float')) {
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const c of el.children) {
+      const r = c.getBoundingClientRect(); if (!r.width || !r.height) continue;
+      x0 = Math.min(x0, r.left); y0 = Math.min(y0, r.top); x1 = Math.max(x1, r.right); y1 = Math.max(y1, r.bottom);
+    }
+    if (x1 > x0) out.push([Math.max(0, x0 - p.left), Math.max(0, y0 - p.top), Math.min(p.width, x1 - p.left), Math.min(p.height, y1 - p.top)]);
+  }
+  return out;
+}
+function fitArea() {
+  const key = [S.view.floor, svgW, svgH, chromeVer].join('|');
+  if (fitMemo && fitMemo.key === key) return fitMemo;
+  const b = contentBox(PLAN[S.view.floor]), M = 24, G = 10, ch = chromeBoxes();
+  const place = (s, l, t, r, btm) => {
+    const w = b[2] * s, h = b[3] * s, x = clamp(svgW / 2 - w / 2, l, r - w), y = clamp(svgH / 2 - h / 2, t, btm - h);
+    return { s, x, y, off: Math.hypot(x + w / 2 - svgW / 2, y + h / 2 - svgH / 2) };
+  };
+  const opts = [];
+  for (let c = 0; c < 4 ** ch.length; c++) {
+    let l = M, t = M, r = svgW - M, btm = svgH - M, k = c;
+    for (const [x0, y0, x1, y1] of ch) {
+      const side = k % 4; k = Math.floor(k / 4);
+      if (side === 0) t = Math.max(t, y1 + G); else if (side === 1) btm = Math.min(btm, y0 - G);
+      else if (side === 2) l = Math.max(l, x1 + G); else r = Math.min(r, x0 - G);
+    }
+    if (r - l < 40 || btm - t < 40) continue;
+    opts.push(place(Math.min((r - l) / b[2], (btm - t) / b[3]), l, t, r, btm));
+  }
+  const top = Math.max(0, ...opts.map(o => o.s));
+  // no room clear of the chrome (a tiny pane): fit to the whole pane
+  const best = opts.filter(o => o.s >= top * 0.92).sort((p, q) => p.off - q.off || q.s - p.s)[0] ||
+    place(Math.max(0.01, Math.min((svgW - 2 * M) / b[2], (svgH - 2 * M) / b[3])), M, M, svgW - M, svgH - M);
+  return (fitMemo = { ...best, key });
 }
 function contentBox(F) {
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
@@ -4987,9 +5106,11 @@ function contentBox(F) {
   for (const a of F.areas) for (let i = 0; i < a.p.length; i += 2) { x0 = Math.min(x0, a.p[i]); x1 = Math.max(x1, a.p[i]); y0 = Math.min(y0, a.p[i + 1]); y1 = Math.max(y1, a.p[i + 1]); }
   return [x0, y0, x1 - x0, y1 - y0];
 }
+let fitCam = '';   // the camera fitView last set, to refit when the chrome moves before any pan or zoom
 function fitView() {
-  const F = PLAN[S.view.floor], b = contentBox(F), s = fitScale();
-  cam = { s, x: b[0] + b[2] / 2 - svgW / s / 2, y: b[1] + b[3] / 2 - svgH / s / 2 };
+  const F = PLAN[S.view.floor], b = contentBox(F), a = fitArea(), s = a.s;
+  cam = { s, x: b[0] - a.x / s, y: b[1] - a.y / s };
+  fitCam = JSON.stringify([S.view.floor, cam]);
   applyCam(); renderDynamic();
 }
 function zoomAt(factor, sx, sy) {
@@ -5050,24 +5171,68 @@ function dimLine(x1, y1, x2, y2, label, cls = '') {
     `<rect x="${mx - tw / 2}" y="${my - th / 2}" width="${tw}" height="${th}" rx="${4 * k}"/><text x="${mx}" y="${my + 4 * k}" style="font-size:${11 * k}px">${esc(label)}</text></g>`;
 }
 
+/* Text extents for label placement, measured once per text and font (fonts.ready clears it). */
+const textMemo = new Map();
+let textCtx = null;
+function textBox(str, font) {
+  const key = font + '|' + str;
+  let m = textMemo.get(key);
+  if (!m) {
+    textCtx = textCtx || document.createElement('canvas').getContext('2d');
+    textCtx.font = font;
+    const t = textCtx.measureText(str), px = parseFloat(/(\d+(\.\d+)?)px/.exec(font)[1]);
+    m = { w: t.width, a: t.fontBoundingBoxAscent || px * 0.95, d: t.fontBoundingBoxDescent || px * 0.3 };
+    if (textMemo.size > 2000) textMemo.clear();
+    textMemo.set(key, m);
+  }
+  return m;
+}
+/* World-space box [x0, y0, x1, y1] of a centred label at (x, baseline y), k world units per pixel. */
+function labelBox(str, font, x, y, k, pad = 1) {
+  const m = textBox(str, font);
+  return [x - (m.w / 2 + pad) * k, y - (m.a + pad) * k, x + (m.w / 2 + pad) * k, y + (m.d + pad) * k];
+}
+const boxesHit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+let hoverId = null;   // the piece under the mouse: its label is always shown
+function setHover(id) { if (id !== hoverId) { hoverId = id; renderDynamic(); } }
+
 function renderDynamic() {
   renderBase();
   const k = 1 / cam.s;
-  // item labels (screen-size text)
+  // room labels (screen-size text); they always show and their boxes block item labels
   let lab = '';
+  const taken = [];
+  const RL = '700 12px Manrope,system-ui,sans-serif', RS = '500 10.5px Manrope,system-ui,sans-serif', IL = '700 10.5px Manrope,system-ui,sans-serif';
   for (const l of PLAN[S.view.floor].labels) {
     const m = /([\d.]+) × ([\d.]+)/.exec(l.dims), area = m ? ` · ${(m[1] * m[2]).toFixed(1)} m²` : '';
-    const big = l.dims && cam.s > 0.25;
-    lab += `<text class="rl" x="${l.x}" y="${l.y - (big ? 3 * k : -4 * k)}" style="font-size:${12 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(l.n)}</text>`;
-    if (big) lab += `<text class="rs" x="${l.x}" y="${l.y + 11 * k}" style="font-size:${10.5 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(l.dims + area)}</text>`;
+    const big = l.dims && cam.s > 0.25, y = l.y - (big ? 3 * k : -4 * k);
+    lab += `<text class="rl" x="${l.x}" y="${y}" style="font-size:${12 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(l.n)}</text>`;
+    taken.push(labelBox(l.n, RL, l.x, y, k));
+    if (big) {
+      lab += `<text class="rs" x="${l.x}" y="${l.y + 11 * k}" style="font-size:${10.5 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(l.dims + area)}</text>`;
+      taken.push(labelBox(l.dims + area, RS, l.x, l.y + 11 * k, k));
+    }
   }
-  if (S.view.labels) for (const it of floorItems()) {
-    if (isRug(it) && !S.sel.has(it.id)) continue;
-    const sw = Math.min(it.w, it.d) * cam.s; if (sw < 26 && !S.sel.has(it.id)) continue;
-    const name = itemName(it), max = Math.max(it.w, it.d) * cam.s / 6.2;
-    const t = name.length > max ? name.slice(0, Math.max(3, max - 1)) + '…' : name;
-    const c = it.color || def(it.ref).color, light = luma(c) > 0.55;
-    lab += `<text class="il" x="${Number(it.x)}" y="${Number(it.y) + 3 * k}" style="font-size:${10.5 * k}px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)'};stroke-width:${2.4 * k}px">${esc(t)}</text>`;
+  // item labels: hovered and selected pieces always; the rest by size, largest first, and only
+  // where they clear the room labels and the item labels already placed
+  if (S.view.labels) {
+    const want = [];
+    for (const it of floorItems()) {
+      const forced = S.sel.has(it.id) || it.id === hoverId;
+      if (isRug(it) && !forced) continue;
+      const sw = Math.min(it.w, it.d) * cam.s; if (sw < 26 && !forced) continue;
+      want.push({ it, forced, area: it.w * it.d });
+    }
+    want.sort((a, b) => (b.forced - a.forced) || (b.area - a.area));
+    for (const { it, forced } of want) {
+      const name = itemName(it), max = Math.max(it.w, it.d) * cam.s / 6.2;
+      const t = name.length > max ? name.slice(0, Math.max(3, max - 1)) + '…' : name;
+      const box = labelBox(t, IL, Number(it.x), Number(it.y) + 3 * k, k);
+      if (!forced && taken.some(b => boxesHit(b, box))) continue;
+      taken.push(box);
+      const c = it.color || def(it.ref).color, light = luma(c) > 0.55;
+      lab += `<text class="il" data-for="${esc(it.id)}" x="${Number(it.x)}" y="${Number(it.y) + 3 * k}" style="font-size:${10.5 * k}px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)'};stroke-width:${2.4 * k}px">${esc(t)}</text>`;
+    }
   }
   $('lyLabels').innerHTML = lab;
 
@@ -5156,6 +5321,15 @@ function setupPlan() {
     if (first) fitView(); else { applyCam(); renderDynamic(); }
   });
   ro.observe(svg);
+  // the chrome changed size (wrapped, hidden, fonts loaded): new fit area; refit if still at fit
+  const pane = $('planPane'), tools = $('planTools');
+  const cro = new ResizeObserver(() => {
+    tools.classList.toggle('compact', pane.clientWidth > 0 && pane.clientWidth < 700);
+    chromeVer++;
+    if (fitCam === JSON.stringify([S.view.floor, cam]) && svg.getBoundingClientRect().width) fitView();
+  });
+  cro.observe(pane);
+  for (const el of pane.querySelectorAll(':scope > .float')) { cro.observe(el); for (const c of el.children) cro.observe(c); }
 
   svg.addEventListener('wheel', e => {
     e.preventDefault();
@@ -5168,6 +5342,7 @@ function setupPlan() {
   svg.addEventListener('pointerdown', onDown);
   svg.addEventListener('pointermove', onMove);
   svg.addEventListener('pointerup', onUp);
+  svg.addEventListener('pointerleave', () => { if (!drag) setHover(null); });
   svg.addEventListener('pointercancel', onUp);
   svg.addEventListener('dblclick', e => {
     // a double-click on a piece is handled in onDown (the first click re-renders the piece, so the
@@ -5278,7 +5453,7 @@ function onMove(e) {
   const [wx, wy] = screenToWorld(e);
   $('cursorPos').textContent = `${(wx / 100).toFixed(2)}, ${(wy / 100).toFixed(2)} m`;
   if (pointers.has(e.pointerId)) pointers.set(e.pointerId, [e.clientX, e.clientY]);
-  if (!drag) return;
+  if (!drag) { setHover(e.pointerType === 'mouse' ? hitInfo(e).item || null : null); return; }
   if (drag.kind === 'pinch' && pointers.size >= 2) {
     const [a, b] = [...pointers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     const r = $('plan').getBoundingClientRect();
@@ -6253,6 +6428,7 @@ function renderAll() {
   renderFloors(); renderPlan(); renderInspector(); renderLibrary(); updateHistoryButtons(); updateStatus();
   if (V3.ready) { mark3d(false); }
   $('layoutName').textContent = layout().name;
+  $('layoutBtn').setAttribute('aria-label', 'Layouts: ' + layout().name); $('layoutBtn').title = 'Layouts: ' + layout().name;
   if (document.activeElement !== $('projName')) $('projName').value = S.project.name;
   $('appTitle').textContent = S.project.name;
   document.title = S.project.name + ' · Furniture planner';
@@ -6261,6 +6437,17 @@ function renderAll() {
 function toast(msg) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
   $('toasts').append(t); setTimeout(() => t.remove(), 2600);
+  placeToasts();
+}
+/* While a dialog is open the toasts sit just above it (only the newest if the room runs out),
+ * never over it; otherwise they go back to their place above the status bar. */
+function placeToasts() {
+  const box = $('toasts'), m = $('modal');
+  if (m.hidden) { box.style.top = ''; box.style.bottom = ''; return; }
+  const r = m.getBoundingClientRect(), gap = 8, room = () => box.offsetHeight + 2 * gap;
+  while (box.children.length > 1 && room() > Math.max(r.top, innerHeight - r.bottom)) box.firstElementChild.remove();
+  box.style.bottom = 'auto';
+  box.style.top = (r.top >= room() || r.top >= innerHeight - r.bottom ? Math.max(gap, r.top - gap - box.offsetHeight) : r.bottom + gap) + 'px';
 }
 function setSaveState(s) {
   const el = $('saveState'); el.className = 'save ' + s;
@@ -6285,8 +6472,8 @@ function renderFloors() {
   const nav = $('floors');
   if (!nav.children.length) PLAN.forEach((F, i) => {
     const b = document.createElement('button'); b.type = 'button'; b.dataset.floor = i;
-    b.innerHTML = `${FLOOR_SHORT[i]}<small class="hide-narrow"> ${i === 0 ? 'Lower gr.' : F.name}</small>`;
-    b.title = F.name + ' floor (' + (i + 1) + ')';
+    b.innerHTML = `${esc(FLOOR_SHORT[i])}<small class="fl-long"> ${esc(i === 0 ? 'Lower gr.' : F.name)}</small>`;
+    b.title = F.name + ' floor (' + (i + 1) + ')'; b.setAttribute('aria-label', F.name + ' floor');
     b.onclick = () => setFloor(i); nav.append(b);
   });
   for (const b of nav.children) b.setAttribute('aria-pressed', String(+b.dataset.floor === S.view.floor));
@@ -6347,7 +6534,8 @@ function renderLibrary() {
   else if (LIB.cat !== 'all') defs = defs.filter(d => d.cat === LIB.cat);
   const card = d => {
     const left = d.own ? d.qty - placedCount(d.id) : null;
-    const src = d.own && SOURCE_INFO[d.q] ? `<span class="badge ${esc(SOURCE_INFO[d.q][0])}">${esc(SOURCE_INFO[d.q][1])}</span>` : '';
+    const si = d.own && SOURCE_INFO[d.q];
+    const src = si ? `<span class="badge ${esc(si[0])}" title="${esc(si[1])}">${esc(si[2])}</span>` : '';
     return `<div class="card${left === 0 ? ' spent' : ''}" draggable="true" data-ref="${esc(d.id)}" tabindex="0" role="button" aria-label="Add ${esc(d.name)}">` +
       `<div class="thumb">${iconThumb(d)}</div><div><div class="cname">${esc(d.name)}</div><div class="cmeta">${Number(d.w)} × ${Number(d.d)} cm ${src}</div></div>` +
       (d.own ? `<span class="qty${left ? '' : ' zero'}" title="${Math.max(0, left)} of ${Number(d.qty)} not yet placed in this layout">${Math.max(0, left)} left</span>` : '') + '</div>';
@@ -6672,9 +6860,10 @@ function syncScrim() {
 }
 
 /* ---------- layouts menu ---------- */
-function renderLayoutMenu() {
-  const m = $('layoutMenu');
-  m.innerHTML = `<div class="mh">Layouts</div>` + S.project.layouts.map(l => `<button class="mi${l.id === S.project.active ? ' cur' : ''}" type="button" data-layout="${esc(l.id)}" role="menuitem">${esc(l.name)}<small>${l.items.length} pieces</small></button>`).join('') +
+function renderLayoutMenu() { $('layoutMenu').innerHTML = layoutMenuHtml(); }
+/* The layout entries, shared by the Layouts menu and (on phones) the More menu. */
+function layoutMenuHtml() {
+  return `<div class="mh">Layouts</div>` + S.project.layouts.map(l => `<button class="mi${l.id === S.project.active ? ' cur' : ''}" type="button" data-layout="${esc(l.id)}" role="menuitem">${esc(l.name)}<small>${l.items.length} pieces</small></button>`).join('') +
     `<hr><button class="mi" type="button" data-lact="dup" role="menuitem">Duplicate this layout</button>
     <button class="mi" type="button" data-lact="new" role="menuitem">New empty layout</button>
     <button class="mi" type="button" data-lact="rename" role="menuitem">Rename this layout…</button>
@@ -6683,31 +6872,60 @@ function renderLayoutMenu() {
     (S.project.layouts.length < 2 ? '<p class="hint" style="padding:0 10px 6px">Duplicate the layout to try an alternative, then compare the two.</p>' : '') +
     (S.project.layouts.length > 1 ? `<hr><button class="mi" type="button" data-lact="del" role="menuitem" style="color:var(--bad)">Delete this layout…</button>` : '');
 }
-/* refocus: when closing, put focus back on the layout button (Escape, Tab, a chosen item). */
-function toggleMenu(open, refocus) {
-  const m = $('layoutMenu'), b = $('layoutBtn'), was = !m.hidden;
+/* Open or close a popup menu (open undefined: toggle). render fills it before it opens;
+ * refocus: when closing, put focus back on its button (Escape, Tab, a chosen item). */
+function popMenu(m, b, render, open, refocus) {
+  const was = !m.hidden;
   open = open ?? m.hidden;
-  if (open) renderLayoutMenu();
+  if (open) render();
   m.hidden = !open; b.setAttribute('aria-expanded', String(open));
   if (open) menuFocus(m, 0); else if (refocus && was) b.focus();
+}
+function toggleMenu(open, refocus) { popMenu($('layoutMenu'), $('layoutBtn'), renderLayoutMenu, open, refocus); }
+function moreMenu(open, refocus) { popMenu($('moreMenu'), $('moreBtn'), renderMoreMenu, open, refocus); }
+/* What the header has no room for at 980 px and below; .ph entries only on phones (≤560 px),
+ * where the Layouts, List & budget and Help buttons are gone from the header. */
+function renderMoreMenu() {
+  const mi = (k, label, cls = '') => `<button class="mi${cls}" type="button" role="menuitem" data-more="${k}">${label}</button>`;
+  $('moreMenu').innerHTML = mi('rename', 'Rename project…') + mi('split', 'Split view', S.view.mode === 'split' ? ' cur' : '') +
+    mi('list', 'List &amp; budget', ' ph') + mi('palette', 'Command palette') + mi('help', 'Shortcuts and help', ' ph') +
+    `<div class="ph"><hr>${layoutMenuHtml()}</div>`;
+}
+async function renameProject() {
+  const v = await promptDialog('Rename project', 'Name', S.project.name);
+  if (v) change('Rename project', () => { S.project.name = v; });
 }
 function duplicateLayout() {
   change('Duplicate layout', () => { const c = JSON.parse(JSON.stringify(layout())); c.id = uid('L'); c.name = layout().name + ' (copy)'; c.items.forEach(i => { i.id = uid('i'); }); S.project.layouts.push(c); S.view.compare = S.project.active; S.project.active = c.id; S.sel.clear(); });
 }
 function bindLayoutMenu() {
   $('layoutBtn').onclick = e => { e.stopPropagation(); toggleMenu(); };
-  document.addEventListener('pointerdown', e => { if (!$('layoutMenu').hidden && !e.target.closest('.menuwrap')) toggleMenu(false); });
-  bindMenuKeys($('layoutMenu'), refocus => toggleMenu(false, refocus));
-  $('layoutMenu').addEventListener('click', async e => {
-    const b = e.target.closest('button'); if (!b) return;
-    toggleMenu(false, true);
-    if (b.dataset.layout) { S.project.active = b.dataset.layout; if (S.view.compare === b.dataset.layout) S.view.compare = null; S.sel.clear(); save(); renderAll(); toast('Switched to ' + layout().name); }
-    else if ('compare' in b.dataset) { S.view.compare = b.dataset.compare || null; renderPlan(); }
-    else if (b.dataset.lact === 'dup') duplicateLayout();
-    else if (b.dataset.lact === 'new') change('New layout', () => { const c = { id: uid('L'), name: 'Layout ' + (S.project.layouts.length + 1), items: [], notes: [], measures: [] }; S.project.layouts.push(c); S.project.active = c.id; S.sel.clear(); });
-    else if (b.dataset.lact === 'rename') { const v = await promptDialog('Rename layout', 'Name', layout().name); if (v) change('Rename layout', () => { layout().name = v; }); }
-    else if (b.dataset.lact === 'del') { if (await confirmDialog('Delete layout?', `“${layout().name}” and its ${layout().items.length} pieces will be removed. You can undo this.`, 'Delete')) change('Delete layout', () => { S.project.layouts = S.project.layouts.filter(l => l.id !== S.project.active); S.project.active = S.project.layouts[0].id; if (S.view.compare === S.project.active) S.view.compare = null; S.sel.clear(); }); }
+  $('moreBtn').onclick = e => { e.stopPropagation(); moreMenu(); };
+  document.addEventListener('pointerdown', e => {
+    if (!$('layoutMenu').hidden && !e.target.closest('.layoutwrap')) toggleMenu(false);
+    if (!$('moreMenu').hidden && !e.target.closest('.morewrap')) moreMenu(false);
   });
+  bindMenuKeys($('layoutMenu'), refocus => toggleMenu(false, refocus));
+  bindMenuKeys($('moreMenu'), refocus => moreMenu(false, refocus));
+  $('layoutMenu').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    toggleMenu(false, true); layoutAction(b);
+  });
+  $('moreMenu').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    moreMenu(false, true);
+    const a = { rename: renameProject, split: () => setMode('split'), list: listDialog, palette: paletteDialog, help: shortcutsDialog }[b.dataset.more];
+    if (a) a(); else layoutAction(b);
+  });
+}
+/* A chosen entry of the layout menu (in either menu). */
+async function layoutAction(b) {
+  if (b.dataset.layout) { S.project.active = b.dataset.layout; if (S.view.compare === b.dataset.layout) S.view.compare = null; S.sel.clear(); save(); renderAll(); toast('Switched to ' + layout().name); }
+  else if ('compare' in b.dataset) { S.view.compare = b.dataset.compare || null; renderPlan(); }
+  else if (b.dataset.lact === 'dup') duplicateLayout();
+  else if (b.dataset.lact === 'new') change('New layout', () => { const c = { id: uid('L'), name: 'Layout ' + (S.project.layouts.length + 1), items: [], notes: [], measures: [] }; S.project.layouts.push(c); S.project.active = c.id; S.sel.clear(); });
+  else if (b.dataset.lact === 'rename') { const v = await promptDialog('Rename layout', 'Name', layout().name); if (v) change('Rename layout', () => { layout().name = v; }); }
+  else if (b.dataset.lact === 'del') { if (await confirmDialog('Delete layout?', `“${layout().name}” and its ${layout().items.length} pieces will be removed. You can undo this.`, 'Delete')) change('Delete layout', () => { S.project.layouts = S.project.layouts.filter(l => l.id !== S.project.active); S.project.active = S.project.layouts[0].id; if (S.view.compare === S.project.active) S.view.compare = null; S.sel.clear(); }); }
 }
 
 /* ---------- dialogs ---------- */
@@ -6720,12 +6938,12 @@ function openModal(title, html, cls = '') {
   if ($('modal').hidden) { const a = document.activeElement; modalOpener = a && a !== document.body ? a : null; }
   $('modalTitle').textContent = title; $('modalBody').innerHTML = html;
   $('modal').className = 'modal ' + cls; $('modal').hidden = false;
-  $('app').inert = true; syncScrim();
+  $('app').inert = true; syncScrim(); placeToasts();
   const body = $('modalBody');
   (body.querySelector('[autofocus]') || focusables(body)[0] || $('modal')).focus();
 }
 function closeModal(v) {
-  $('modal').hidden = true; $('app').inert = false; syncScrim();
+  $('modal').hidden = true; $('app').inert = false; syncScrim(); placeToasts();
   const o = modalOpener; modalOpener = null;
   // an opener that is gone, hidden or now inert (e.g. in a drawer that closed): fall back to the
   // drawer's toggle on narrow screens, else the plan
@@ -6922,6 +7140,7 @@ function bindKeys() {
     if (ARROW_KEYS.includes(e.key) && e.target.closest && e.target.closest(ARROW_CONTROLS)) return;
     if (e.key === ' ') { spaceDown = true; $('plan').classList.add('panning'); e.preventDefault(); return; }
     if (e.key === 'Escape' && !$('layoutMenu').hidden) { toggleMenu(false, true); return; }
+    if (e.key === 'Escape' && !$('moreMenu').hidden) { moreMenu(false, true); return; }
     if (e.key === 'Escape' && NARROW.matches && drawerOpen()) { const t = $(drawerOpen() === 'left' ? 'toggleLeft' : 'toggleRight'); setDrawer(null); t.focus(); return; }
     if (e.key === 'Escape') { if (S.view.tool !== 'select') setTool('select'); else { S.sel.clear(); S.selNote = null; S.selMeasure = null; renderAll(); } return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSel(); return; }
@@ -6970,7 +7189,7 @@ function bindUI() {
   $('toggleLeft').onclick = () => setDrawer(drawerOpen() === 'left' ? null : 'left');
   $('toggleRight').onclick = () => setDrawer(drawerOpen() === 'right' ? null : 'right');
   for (const b of document.querySelectorAll('[data-close-drawer]')) b.onclick = () => setDrawer(null);
-  NARROW.addEventListener('change', () => { if (NARROW.matches) syncScrim(); else setDrawer(null); });
+  NARROW.addEventListener('change', () => { moreMenu(false); if (NARROW.matches) syncScrim(); else setDrawer(null); });
   syncScrim();
 
   // library
@@ -7050,11 +7269,11 @@ function boot() {
   const retheme = () => { baseKey = ''; renderPlan(); applyTheme3d(); MATS.clear(); if (V3.ready) mark3d(true); };
   new MutationObserver(retheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', retheme);
-  if (document.fonts) document.fonts.ready.then(() => { baseKey = ''; renderPlan(); });
+  if (document.fonts) document.fonts.ready.then(() => { baseKey = ''; textMemo.clear(); renderPlan(); });
 }
 boot();
 // Small read-only handle for scripting and automated checks.
-window.planner = { get state() { return S; }, layout, floorItems, selectedItems, get cam() { return cam; }, fitIssues, renderAll, get v3() { return V3; } };
+window.planner = { get state() { return S; }, layout, floorItems, selectedItems, get cam() { return cam; }, fitIssues, renderAll, get v3() { return V3; }, get plan() { return PLAN; }, toast };
 
 }
 </script>

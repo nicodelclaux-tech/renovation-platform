@@ -14,6 +14,7 @@
   --r:10px;--rs:7px;
   --shadow:0 1px 2px rgba(16,20,24,.06),0 8px 24px rgba(16,20,24,.08);
   --font:Manrope,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --toph:56px;--stath:30px;
 }
 :root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
@@ -27,14 +28,23 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 :focus-visible{outline:2px solid var(--info);outline-offset:2px}
 
 /* ---------- app grid ---------- */
-.app{height:100dvh;display:grid;grid-template-columns:288px minmax(0,1fr) 320px;grid-template-rows:56px minmax(0,1fr) 30px;grid-template-areas:"top top top" "left stage right" "status status status"}
+.app{height:100dvh;display:grid;grid-template-columns:288px minmax(0,1fr) 320px;grid-template-rows:var(--toph) minmax(0,1fr) var(--stath);grid-template-areas:"top top top" "left stage right" "status status status"}
 .app.no-left{grid-template-columns:0 minmax(0,1fr) 320px}
 .top{grid-area:top;display:flex;align-items:center;gap:8px;padding:0 12px;background:var(--panel);border-bottom:1px solid var(--line);z-index:5}
-.brand{display:flex;align-items:center;gap:8px;min-width:150px;flex:0 1 230px}
+/* Header: controls keep their size; only the project name and the layout name give way, and
+ * narrower screens collapse labels and move controls into the More menu (see responsive). */
+.top>*{flex:none}
+.brand{display:flex;align-items:center;gap:8px;min-width:110px;flex:0 1 230px}
 .mark{width:26px;height:26px;stroke:none;color:var(--ink);flex:none}
 .projname{border:1px solid transparent;background:transparent;border-radius:6px;padding:5px 6px;font-weight:800;font-size:15px;letter-spacing:-.01em;width:100%}
 .projname:hover{border-color:var(--line)}.projname:focus{border-color:var(--line2);outline:none;background:var(--panel2)}
-.spacer{flex:1}
+.spacer{flex:1 1 0}
+.top .layoutwrap{flex:0 1 auto;display:flex}
+#layoutBtn{max-width:100%}
+.lname{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:190px}
+.views{display:flex;gap:8px;align-items:center}
+.views>.seg{flex:none}
+.morewrap{display:none}
 .grp{display:flex;gap:2px}
 
 /* buttons */
@@ -71,6 +81,9 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .menu .mi small{margin-left:auto;color:var(--faint);font-weight:500}
 .menu hr{border:0;border-top:1px solid var(--line);margin:6px 2px}
 .menu .mh{font-size:11.5px;font-weight:700;color:var(--faint);padding:6px 10px 4px}
+/* The More menu holds what the header has no room for: entries marked .ph only on phones. */
+.menu.more{position:fixed;top:calc(var(--toph) - 4px);right:8px;width:min(300px,calc(100vw - 16px));max-height:calc(100dvh - var(--toph) - 12px);overflow:auto;overscroll-behavior:contain}
+.menu.more .ph{display:none}
 
 /* ---------- panels ---------- */
 .panel{background:var(--panel);display:flex;flex-direction:column;overflow:hidden;z-index:4}
@@ -98,7 +111,9 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .qty{font-size:11.5px;font-weight:800;color:var(--muted);background:var(--panel2);border:1px solid var(--line);border-radius:6px;padding:1px 6px}
 .qty.zero{color:var(--faint)}
 .badge{display:inline-flex;align-items:center;gap:5px;font-size:11.5px;font-weight:700;border-radius:999px;padding:1px 8px 1px 6px;background:var(--panel2);border:1px solid var(--line)}
-.badge::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+.badge::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;flex:none}
+/* on library cards: short text (the full text is the title), one line, small radius */
+.cmeta .badge{font-size:11px;border-radius:5px;padding:0 6px 0 5px;gap:4px;white-space:nowrap;max-width:100%;overflow:hidden;text-overflow:ellipsis}
 /* badge text a shade darker than the status colours in light mode, for 4.5:1 on --panel2 */
 .badge.verified{color:light-dark(#1a7a50,#4cc38a)}.badge.estimate{color:light-dark(#975800,#f0a73a)}.badge.check{color:light-dark(#b83a2a,#ff6b5b)}
 .pfoot{border-top:1px solid var(--line);padding:10px 12px 12px}
@@ -164,6 +179,16 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .toolbar .seg{background:var(--panel)}
 .toolbar .seg button{height:32px}
 .toggles button[aria-pressed=true]{background:var(--accent);color:var(--accent-ink)}
+.toggles button svg{display:none}
+/* A plan pane under about 700 px: the toggles show icons (names stay for screen readers and in the
+ * tooltips) and the toolbar keeps to one row, scrolling sideways if it still does not fit. */
+/* the padding leaves room for the buttons' shadows inside the scroller */
+.toolbar.compact{flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;left:0;right:0;padding:0 12px 24px}
+.toolbar.compact::-webkit-scrollbar{display:none}
+.toolbar.compact>*{flex:none}
+.toolbar.compact .seg button{padding:0 8px}
+.toolbar.compact .toggles button svg{display:block}
+.toolbar.compact .toggles .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .opacity,.swatch{display:inline-flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:9px;height:36px;padding:0 10px;font-size:12.5px;font-weight:700;color:var(--muted)}
 .opacity input{width:90px;accent-color:var(--ink)}
 .swatch input{width:28px;height:24px;border:0;padding:0;background:none;cursor:pointer}
@@ -218,7 +243,8 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .scrim{position:fixed;inset:0;background:rgba(10,12,14,.42);z-index:40}
 /* behind an open drawer (z-index 4) and the header, over the stage */
 .scrim.drawer{z-index:3;background:rgba(10,12,14,.28)}
-.modal{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(760px,calc(100vw - 24px));max-height:calc(100dvh - 40px);display:flex;flex-direction:column;background:var(--panel);border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.3);z-index:41;overflow:hidden}
+/* the room above and below a dialog is left for toasts */
+.modal{position:fixed;left:50%;top:50%;transform:translate(-50%,-50%);width:min(760px,calc(100vw - 24px));max-height:calc(100dvh - 120px);display:flex;flex-direction:column;background:var(--panel);border-radius:14px;box-shadow:0 20px 60px rgba(0,0,0,.3);z-index:41;overflow:hidden}
 .modal:focus{outline:none}
 .modal.wide{width:min(1100px,calc(100vw - 24px))}
 .modal.narrow{width:min(440px,calc(100vw - 24px))}
@@ -254,7 +280,7 @@ kbd{font:700 12px var(--font);background:var(--panel2);border:1px solid var(--li
 .codebox{width:100%;min-height:120px;border:1px solid var(--line2);border-radius:8px;padding:10px;font:12px/1.4 ui-monospace,Menlo,monospace;background:var(--panel2);word-break:break-all}
 .about p{margin:0 0 10px;color:var(--muted);font-size:13.5px}
 
-.toasts{position:fixed;bottom:44px;left:50%;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;z-index:60;align-items:center;pointer-events:none}
+.toasts{position:fixed;bottom:calc(var(--stath) + 14px);left:50%;transform:translateX(-50%);width:max-content;max-width:calc(100vw - 24px);display:flex;flex-direction:column;gap:8px;z-index:60;align-items:center;pointer-events:none}
 .toast{background:var(--ink);color:var(--panel);padding:9px 14px;border-radius:9px;font-weight:650;font-size:13px;box-shadow:var(--shadow);animation:tin .18s ease-out}
 @keyframes tin{from{opacity:0;transform:translateY(6px)}}
 
@@ -262,37 +288,82 @@ kbd{font:700 12px var(--font);background:var(--panel2);border:1px solid var(--li
 .dhead{display:none}
 .printsheet{display:none}
 
-/* ---------- responsive ---------- */
+/* ---------- responsive ----------
+ * ≤1320 List & budget is icon-only; ≤1180 compact header (floor codes only, short layout name);
+ * ≤980 drawers, and the floors and views get a second header row with the rest in the More menu;
+ * ≤560 (phones) Layouts, List & budget and Help move into the More menu too. */
+@media (max-width:1320px){
+  #listBtn .lbl{display:none}
+  #listBtn{padding:0 10px}
+}
 @media (max-width:1180px){
   .app{grid-template-columns:260px minmax(0,1fr) 290px}
   .toggles button{padding:0 8px}
+  .floors .fl-long{display:none}
+  .lname{max-width:110px}
+  .brand{min-width:90px}
+}
+/* the overview map gives way to the plan on smaller screens and short stages (stage < 600 px) */
+@media (max-width:1180px),(max-height:685px){
+  .minimap{display:none}
 }
 @media (max-width:980px){
+  :root{--toph:96px}
   .app,.app.no-left{grid-template-columns:minmax(0,1fr);grid-template-areas:"top" "stage" "status"}
-  .panel{position:fixed;top:56px;bottom:30px;width:min(340px,88vw);box-shadow:var(--shadow);transition:transform .2s ease}
+  .top{flex-wrap:wrap;align-content:space-evenly;row-gap:0;padding:0 10px}
+  .views{order:10;flex:0 0 100%;overflow-x:auto;scrollbar-width:none}
+  .views::-webkit-scrollbar{display:none}
+  /* centred, but scrolls from the start if it ever overflows */
+  .views>:first-child{margin-left:auto}.views>:last-child{margin-right:auto}
+  .panel{position:fixed;top:var(--toph);bottom:var(--stath);width:min(340px,88vw);box-shadow:var(--shadow);transition:transform .2s ease}
   .panel.left{left:0;transform:translateX(-102%)}
   .panel.right{right:0;transform:translateX(102%)}
   .app.show-left .panel.left,.app.show-right .panel.right{transform:none}
   .only-narrow{display:inline-grid}
+  .morewrap{display:block}
   .dhead{display:flex;align-items:center;justify-content:space-between;padding:8px 8px 0 16px;font-weight:800;font-size:13px;color:var(--muted)}
   .hide-narrow{display:none!important}
   .stage.split{grid-template-columns:minmax(0,1fr);grid-template-rows:1fr 1fr}
   .split .view3d-pane{border-left:0;border-top:1px solid var(--line)}
-  .brand{flex:0 1 auto;min-width:0}.projname{display:none}
-  .floors button{padding:0 8px;min-width:32px}
-  .minimap{display:none}
+  .brand{flex:none;min-width:0}.projname{display:none}
+  .floors button{padding:0 8px;min-width:34px}
+  #exportBtn{padding:0 10px}
+}
+@media (max-width:760px){
+  .lname{display:none}
+  #layoutBtn{padding:0 10px}
 }
 @media (max-width:560px){
-  .top{gap:4px;padding:0 6px}
-  .modes button{padding:0 8px}
-  #listBtn,#layoutBtn{display:none}
+  .top{column-gap:4px;padding:0 6px}
+  .modes button{padding:0 10px}
+  .top .layoutwrap,#listBtn,#helpBtn{display:none}
+  .menu.more div.ph{display:block}.menu.more .mi.ph{display:flex}
   .status #cursorPos,.status #selInfo{display:none}
   .totals{grid-template-columns:repeat(2,minmax(0,1fr))}
   .kbd{grid-template-columns:1fr}
   .bl{display:none}
 }
+@media (max-width:360px){
+  .brand{display:none}
+}
+/* touch: 44 px targets; chips are 36 px with a 44 px hit area */
 @media (pointer:coarse){
-  .seg button{height:40px}.toolbar .seg button{height:40px}.icon{width:44px;height:44px}.btn{height:42px}
+  :root{--stath:44px}
+  .seg button,.toolbar .seg button{height:44px;min-width:44px;justify-content:center}
+  .icon{width:44px;height:44px}
+  .btn{height:44px;min-width:44px;justify-content:center}
+  .projname{height:44px}
+  .zoom #zoomFit{min-width:60px}
+  .warn{height:44px;padding:0 10px}
+  .menu .mi{min-height:44px}
+  .ptabs button{min-height:44px}
+  .psearch input{height:44px}
+  .chips{gap:10px 8px}
+  .chip{position:relative;min-height:36px}
+  .chip::after{content:"";position:absolute;left:-1px;right:-1px;top:-5px;bottom:-5px}
+}
+@media (pointer:coarse) and (max-width:980px){
+  :root{--toph:112px}
 }
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 @media print{

@@ -27,8 +27,8 @@ function boot() {
   const retheme = () => { baseKey = ''; renderPlan(); applyTheme3d(); MATS.clear(); if (V3.ready) mark3d(true); };
   new MutationObserver(retheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', retheme);
-  if (document.fonts) document.fonts.ready.then(() => { baseKey = ''; renderPlan(); });
+  if (document.fonts) document.fonts.ready.then(() => { baseKey = ''; textMemo.clear(); renderPlan(); });
 }
 boot();
 // Small read-only handle for scripting and automated checks.
-window.planner = { get state() { return S; }, layout, floorItems, selectedItems, get cam() { return cam; }, fitIssues, renderAll, get v3() { return V3; } };
+window.planner = { get state() { return S; }, layout, floorItems, selectedItems, get cam() { return cam; }, fitIssues, renderAll, get v3() { return V3; }, get plan() { return PLAN; }, toast };

@@ -80,9 +80,50 @@ function applyCam() {
   $('zoomPct').textContent = Math.round(cam.s / fitScale() * 100) + '%';
   drawMinimapView();
 }
-function fitScale() {
-  const F = PLAN[S.view.floor], b = contentBox(F);
-  return Math.min((svgW - 60) / b[2], (svgH - 60) / b[3]);
+function fitScale() { return fitArea().s; }
+/* Where the floor goes at fit: its drawing clears the plan pane's floating chrome (toolbars,
+ * legend, minimap and zoom). Each piece of chrome is kept clear by keeping the floor above, below,
+ * left or right of its rendered box; every combination is tried. The largest scale wins, except
+ * that one within 8% of it that lets the floor sit nearer the middle of the pane is preferred.
+ * Returns {s, x, y}: the scale and the floor's top-left corner in plan pixels. Cached until the
+ * pane, the chrome or the floor changes. */
+let fitMemo = null, chromeVer = 0;
+function chromeBoxes() {
+  const p = $('plan').getBoundingClientRect(), out = [];
+  for (const el of $('planPane').querySelectorAll(':scope > .float')) {
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const c of el.children) {
+      const r = c.getBoundingClientRect(); if (!r.width || !r.height) continue;
+      x0 = Math.min(x0, r.left); y0 = Math.min(y0, r.top); x1 = Math.max(x1, r.right); y1 = Math.max(y1, r.bottom);
+    }
+    if (x1 > x0) out.push([Math.max(0, x0 - p.left), Math.max(0, y0 - p.top), Math.min(p.width, x1 - p.left), Math.min(p.height, y1 - p.top)]);
+  }
+  return out;
+}
+function fitArea() {
+  const key = [S.view.floor, svgW, svgH, chromeVer].join('|');
+  if (fitMemo && fitMemo.key === key) return fitMemo;
+  const b = contentBox(PLAN[S.view.floor]), M = 24, G = 10, ch = chromeBoxes();
+  const place = (s, l, t, r, btm) => {
+    const w = b[2] * s, h = b[3] * s, x = clamp(svgW / 2 - w / 2, l, r - w), y = clamp(svgH / 2 - h / 2, t, btm - h);
+    return { s, x, y, off: Math.hypot(x + w / 2 - svgW / 2, y + h / 2 - svgH / 2) };
+  };
+  const opts = [];
+  for (let c = 0; c < 4 ** ch.length; c++) {
+    let l = M, t = M, r = svgW - M, btm = svgH - M, k = c;
+    for (const [x0, y0, x1, y1] of ch) {
+      const side = k % 4; k = Math.floor(k / 4);
+      if (side === 0) t = Math.max(t, y1 + G); else if (side === 1) btm = Math.min(btm, y0 - G);
+      else if (side === 2) l = Math.max(l, x1 + G); else r = Math.min(r, x0 - G);
+    }
+    if (r - l < 40 || btm - t < 40) continue;
+    opts.push(place(Math.min((r - l) / b[2], (btm - t) / b[3]), l, t, r, btm));
+  }
+  const top = Math.max(0, ...opts.map(o => o.s));
+  // no room clear of the chrome (a tiny pane): fit to the whole pane
+  const best = opts.filter(o => o.s >= top * 0.92).sort((p, q) => p.off - q.off || q.s - p.s)[0] ||
+    place(Math.max(0.01, Math.min((svgW - 2 * M) / b[2], (svgH - 2 * M) / b[3])), M, M, svgW - M, svgH - M);
+  return (fitMemo = { ...best, key });
 }
 function contentBox(F) {
   let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
@@ -90,9 +131,11 @@ function contentBox(F) {
   for (const a of F.areas) for (let i = 0; i < a.p.length; i += 2) { x0 = Math.min(x0, a.p[i]); x1 = Math.max(x1, a.p[i]); y0 = Math.min(y0, a.p[i + 1]); y1 = Math.max(y1, a.p[i + 1]); }
   return [x0, y0, x1 - x0, y1 - y0];
 }
+let fitCam = '';   // the camera fitView last set, to refit when the chrome moves before any pan or zoom
 function fitView() {
-  const F = PLAN[S.view.floor], b = contentBox(F), s = fitScale();
-  cam = { s, x: b[0] + b[2] / 2 - svgW / s / 2, y: b[1] + b[3] / 2 - svgH / s / 2 };
+  const F = PLAN[S.view.floor], b = contentBox(F), a = fitArea(), s = a.s;
+  cam = { s, x: b[0] - a.x / s, y: b[1] - a.y / s };
+  fitCam = JSON.stringify([S.view.floor, cam]);
   applyCam(); renderDynamic();
 }
 function zoomAt(factor, sx, sy) {
@@ -153,24 +196,68 @@ function dimLine(x1, y1, x2, y2, label, cls = '') {
     `<rect x="${mx - tw / 2}" y="${my - th / 2}" width="${tw}" height="${th}" rx="${4 * k}"/><text x="${mx}" y="${my + 4 * k}" style="font-size:${11 * k}px">${esc(label)}</text></g>`;
 }
 
+/* Text extents for label placement, measured once per text and font (fonts.ready clears it). */
+const textMemo = new Map();
+let textCtx = null;
+function textBox(str, font) {
+  const key = font + '|' + str;
+  let m = textMemo.get(key);
+  if (!m) {
+    textCtx = textCtx || document.createElement('canvas').getContext('2d');
+    textCtx.font = font;
+    const t = textCtx.measureText(str), px = parseFloat(/(\d+(\.\d+)?)px/.exec(font)[1]);
+    m = { w: t.width, a: t.fontBoundingBoxAscent || px * 0.95, d: t.fontBoundingBoxDescent || px * 0.3 };
+    if (textMemo.size > 2000) textMemo.clear();
+    textMemo.set(key, m);
+  }
+  return m;
+}
+/* World-space box [x0, y0, x1, y1] of a centred label at (x, baseline y), k world units per pixel. */
+function labelBox(str, font, x, y, k, pad = 1) {
+  const m = textBox(str, font);
+  return [x - (m.w / 2 + pad) * k, y - (m.a + pad) * k, x + (m.w / 2 + pad) * k, y + (m.d + pad) * k];
+}
+const boxesHit = (a, b) => a[0] < b[2] && b[0] < a[2] && a[1] < b[3] && b[1] < a[3];
+let hoverId = null;   // the piece under the mouse: its label is always shown
+function setHover(id) { if (id !== hoverId) { hoverId = id; renderDynamic(); } }
+
 function renderDynamic() {
   renderBase();
   const k = 1 / cam.s;
-  // item labels (screen-size text)
+  // room labels (screen-size text); they always show and their boxes block item labels
   let lab = '';
+  const taken = [];
+  const RL = '700 12px Manrope,system-ui,sans-serif', RS = '500 10.5px Manrope,system-ui,sans-serif', IL = '700 10.5px Manrope,system-ui,sans-serif';
   for (const l of PLAN[S.view.floor].labels) {
     const m = /([\d.]+) × ([\d.]+)/.exec(l.dims), area = m ? ` · ${(m[1] * m[2]).toFixed(1)} m²` : '';
-    const big = l.dims && cam.s > 0.25;
-    lab += `<text class="rl" x="${l.x}" y="${l.y - (big ? 3 * k : -4 * k)}" style="font-size:${12 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(l.n)}</text>`;
-    if (big) lab += `<text class="rs" x="${l.x}" y="${l.y + 11 * k}" style="font-size:${10.5 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(l.dims + area)}</text>`;
+    const big = l.dims && cam.s > 0.25, y = l.y - (big ? 3 * k : -4 * k);
+    lab += `<text class="rl" x="${l.x}" y="${y}" style="font-size:${12 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(l.n)}</text>`;
+    taken.push(labelBox(l.n, RL, l.x, y, k));
+    if (big) {
+      lab += `<text class="rs" x="${l.x}" y="${l.y + 11 * k}" style="font-size:${10.5 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(l.dims + area)}</text>`;
+      taken.push(labelBox(l.dims + area, RS, l.x, l.y + 11 * k, k));
+    }
   }
-  if (S.view.labels) for (const it of floorItems()) {
-    if (isRug(it) && !S.sel.has(it.id)) continue;
-    const sw = Math.min(it.w, it.d) * cam.s; if (sw < 26 && !S.sel.has(it.id)) continue;
-    const name = itemName(it), max = Math.max(it.w, it.d) * cam.s / 6.2;
-    const t = name.length > max ? name.slice(0, Math.max(3, max - 1)) + '…' : name;
-    const c = it.color || def(it.ref).color, light = luma(c) > 0.55;
-    lab += `<text class="il" x="${Number(it.x)}" y="${Number(it.y) + 3 * k}" style="font-size:${10.5 * k}px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)'};stroke-width:${2.4 * k}px">${esc(t)}</text>`;
+  // item labels: hovered and selected pieces always; the rest by size, largest first, and only
+  // where they clear the room labels and the item labels already placed
+  if (S.view.labels) {
+    const want = [];
+    for (const it of floorItems()) {
+      const forced = S.sel.has(it.id) || it.id === hoverId;
+      if (isRug(it) && !forced) continue;
+      const sw = Math.min(it.w, it.d) * cam.s; if (sw < 26 && !forced) continue;
+      want.push({ it, forced, area: it.w * it.d });
+    }
+    want.sort((a, b) => (b.forced - a.forced) || (b.area - a.area));
+    for (const { it, forced } of want) {
+      const name = itemName(it), max = Math.max(it.w, it.d) * cam.s / 6.2;
+      const t = name.length > max ? name.slice(0, Math.max(3, max - 1)) + '…' : name;
+      const box = labelBox(t, IL, Number(it.x), Number(it.y) + 3 * k, k);
+      if (!forced && taken.some(b => boxesHit(b, box))) continue;
+      taken.push(box);
+      const c = it.color || def(it.ref).color, light = luma(c) > 0.55;
+      lab += `<text class="il" data-for="${esc(it.id)}" x="${Number(it.x)}" y="${Number(it.y) + 3 * k}" style="font-size:${10.5 * k}px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)'};stroke-width:${2.4 * k}px">${esc(t)}</text>`;
+    }
   }
   $('lyLabels').innerHTML = lab;
 
@@ -259,6 +346,15 @@ function setupPlan() {
     if (first) fitView(); else { applyCam(); renderDynamic(); }
   });
   ro.observe(svg);
+  // the chrome changed size (wrapped, hidden, fonts loaded): new fit area; refit if still at fit
+  const pane = $('planPane'), tools = $('planTools');
+  const cro = new ResizeObserver(() => {
+    tools.classList.toggle('compact', pane.clientWidth > 0 && pane.clientWidth < 700);
+    chromeVer++;
+    if (fitCam === JSON.stringify([S.view.floor, cam]) && svg.getBoundingClientRect().width) fitView();
+  });
+  cro.observe(pane);
+  for (const el of pane.querySelectorAll(':scope > .float')) { cro.observe(el); for (const c of el.children) cro.observe(c); }
 
   svg.addEventListener('wheel', e => {
     e.preventDefault();
@@ -271,6 +367,7 @@ function setupPlan() {
   svg.addEventListener('pointerdown', onDown);
   svg.addEventListener('pointermove', onMove);
   svg.addEventListener('pointerup', onUp);
+  svg.addEventListener('pointerleave', () => { if (!drag) setHover(null); });
   svg.addEventListener('pointercancel', onUp);
   svg.addEventListener('dblclick', e => {
     // a double-click on a piece is handled in onDown (the first click re-renders the piece, so the
@@ -381,7 +478,7 @@ function onMove(e) {
   const [wx, wy] = screenToWorld(e);
   $('cursorPos').textContent = `${(wx / 100).toFixed(2)}, ${(wy / 100).toFixed(2)} m`;
   if (pointers.has(e.pointerId)) pointers.set(e.pointerId, [e.clientX, e.clientY]);
-  if (!drag) return;
+  if (!drag) { setHover(e.pointerType === 'mouse' ? hitInfo(e).item || null : null); return; }
   if (drag.kind === 'pinch' && pointers.size >= 2) {
     const [a, b] = [...pointers.values()], d = Math.hypot(a[0] - b[0], a[1] - b[1]), c = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
     const r = $('plan').getBoundingClientRect();

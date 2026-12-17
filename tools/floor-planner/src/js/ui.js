@@ -30,6 +30,7 @@ function renderAll() {
   renderFloors(); renderPlan(); renderInspector(); renderLibrary(); updateHistoryButtons(); updateStatus();
   if (V3.ready) { mark3d(false); }
   $('layoutName').textContent = layout().name;
+  $('layoutBtn').setAttribute('aria-label', 'Layouts: ' + layout().name); $('layoutBtn').title = 'Layouts: ' + layout().name;
   if (document.activeElement !== $('projName')) $('projName').value = S.project.name;
   $('appTitle').textContent = S.project.name;
   document.title = S.project.name + ' · Furniture planner';
@@ -38,6 +39,17 @@ function renderAll() {
 function toast(msg) {
   const t = document.createElement('div'); t.className = 'toast'; t.textContent = msg;
   $('toasts').append(t); setTimeout(() => t.remove(), 2600);
+  placeToasts();
+}
+/* While a dialog is open the toasts sit just above it (only the newest if the room runs out),
+ * never over it; otherwise they go back to their place above the status bar. */
+function placeToasts() {
+  const box = $('toasts'), m = $('modal');
+  if (m.hidden) { box.style.top = ''; box.style.bottom = ''; return; }
+  const r = m.getBoundingClientRect(), gap = 8, room = () => box.offsetHeight + 2 * gap;
+  while (box.children.length > 1 && room() > Math.max(r.top, innerHeight - r.bottom)) box.firstElementChild.remove();
+  box.style.bottom = 'auto';
+  box.style.top = (r.top >= room() || r.top >= innerHeight - r.bottom ? Math.max(gap, r.top - gap - box.offsetHeight) : r.bottom + gap) + 'px';
 }
 function setSaveState(s) {
   const el = $('saveState'); el.className = 'save ' + s;
@@ -62,8 +74,8 @@ function renderFloors() {
   const nav = $('floors');
   if (!nav.children.length) PLAN.forEach((F, i) => {
     const b = document.createElement('button'); b.type = 'button'; b.dataset.floor = i;
-    b.innerHTML = `${FLOOR_SHORT[i]}<small class="hide-narrow"> ${i === 0 ? 'Lower gr.' : F.name}</small>`;
-    b.title = F.name + ' floor (' + (i + 1) + ')';
+    b.innerHTML = `${esc(FLOOR_SHORT[i])}<small class="fl-long"> ${esc(i === 0 ? 'Lower gr.' : F.name)}</small>`;
+    b.title = F.name + ' floor (' + (i + 1) + ')'; b.setAttribute('aria-label', F.name + ' floor');
     b.onclick = () => setFloor(i); nav.append(b);
   });
   for (const b of nav.children) b.setAttribute('aria-pressed', String(+b.dataset.floor === S.view.floor));
@@ -124,7 +136,8 @@ function renderLibrary() {
   else if (LIB.cat !== 'all') defs = defs.filter(d => d.cat === LIB.cat);
   const card = d => {
     const left = d.own ? d.qty - placedCount(d.id) : null;
-    const src = d.own && SOURCE_INFO[d.q] ? `<span class="badge ${esc(SOURCE_INFO[d.q][0])}">${esc(SOURCE_INFO[d.q][1])}</span>` : '';
+    const si = d.own && SOURCE_INFO[d.q];
+    const src = si ? `<span class="badge ${esc(si[0])}" title="${esc(si[1])}">${esc(si[2])}</span>` : '';
     return `<div class="card${left === 0 ? ' spent' : ''}" draggable="true" data-ref="${esc(d.id)}" tabindex="0" role="button" aria-label="Add ${esc(d.name)}">` +
       `<div class="thumb">${iconThumb(d)}</div><div><div class="cname">${esc(d.name)}</div><div class="cmeta">${Number(d.w)} × ${Number(d.d)} cm ${src}</div></div>` +
       (d.own ? `<span class="qty${left ? '' : ' zero'}" title="${Math.max(0, left)} of ${Number(d.qty)} not yet placed in this layout">${Math.max(0, left)} left</span>` : '') + '</div>';
@@ -449,9 +462,10 @@ function syncScrim() {
 }
 
 /* ---------- layouts menu ---------- */
-function renderLayoutMenu() {
-  const m = $('layoutMenu');
-  m.innerHTML = `<div class="mh">Layouts</div>` + S.project.layouts.map(l => `<button class="mi${l.id === S.project.active ? ' cur' : ''}" type="button" data-layout="${esc(l.id)}" role="menuitem">${esc(l.name)}<small>${l.items.length} pieces</small></button>`).join('') +
+function renderLayoutMenu() { $('layoutMenu').innerHTML = layoutMenuHtml(); }
+/* The layout entries, shared by the Layouts menu and (on phones) the More menu. */
+function layoutMenuHtml() {
+  return `<div class="mh">Layouts</div>` + S.project.layouts.map(l => `<button class="mi${l.id === S.project.active ? ' cur' : ''}" type="button" data-layout="${esc(l.id)}" role="menuitem">${esc(l.name)}<small>${l.items.length} pieces</small></button>`).join('') +
     `<hr><button class="mi" type="button" data-lact="dup" role="menuitem">Duplicate this layout</button>
     <button class="mi" type="button" data-lact="new" role="menuitem">New empty layout</button>
     <button class="mi" type="button" data-lact="rename" role="menuitem">Rename this layout…</button>
@@ -460,31 +474,60 @@ function renderLayoutMenu() {
     (S.project.layouts.length < 2 ? '<p class="hint" style="padding:0 10px 6px">Duplicate the layout to try an alternative, then compare the two.</p>' : '') +
     (S.project.layouts.length > 1 ? `<hr><button class="mi" type="button" data-lact="del" role="menuitem" style="color:var(--bad)">Delete this layout…</button>` : '');
 }
-/* refocus: when closing, put focus back on the layout button (Escape, Tab, a chosen item). */
-function toggleMenu(open, refocus) {
-  const m = $('layoutMenu'), b = $('layoutBtn'), was = !m.hidden;
+/* Open or close a popup menu (open undefined: toggle). render fills it before it opens;
+ * refocus: when closing, put focus back on its button (Escape, Tab, a chosen item). */
+function popMenu(m, b, render, open, refocus) {
+  const was = !m.hidden;
   open = open ?? m.hidden;
-  if (open) renderLayoutMenu();
+  if (open) render();
   m.hidden = !open; b.setAttribute('aria-expanded', String(open));
   if (open) menuFocus(m, 0); else if (refocus && was) b.focus();
+}
+function toggleMenu(open, refocus) { popMenu($('layoutMenu'), $('layoutBtn'), renderLayoutMenu, open, refocus); }
+function moreMenu(open, refocus) { popMenu($('moreMenu'), $('moreBtn'), renderMoreMenu, open, refocus); }
+/* What the header has no room for at 980 px and below; .ph entries only on phones (≤560 px),
+ * where the Layouts, List & budget and Help buttons are gone from the header. */
+function renderMoreMenu() {
+  const mi = (k, label, cls = '') => `<button class="mi${cls}" type="button" role="menuitem" data-more="${k}">${label}</button>`;
+  $('moreMenu').innerHTML = mi('rename', 'Rename project…') + mi('split', 'Split view', S.view.mode === 'split' ? ' cur' : '') +
+    mi('list', 'List &amp; budget', ' ph') + mi('palette', 'Command palette') + mi('help', 'Shortcuts and help', ' ph') +
+    `<div class="ph"><hr>${layoutMenuHtml()}</div>`;
+}
+async function renameProject() {
+  const v = await promptDialog('Rename project', 'Name', S.project.name);
+  if (v) change('Rename project', () => { S.project.name = v; });
 }
 function duplicateLayout() {
   change('Duplicate layout', () => { const c = JSON.parse(JSON.stringify(layout())); c.id = uid('L'); c.name = layout().name + ' (copy)'; c.items.forEach(i => { i.id = uid('i'); }); S.project.layouts.push(c); S.view.compare = S.project.active; S.project.active = c.id; S.sel.clear(); });
 }
 function bindLayoutMenu() {
   $('layoutBtn').onclick = e => { e.stopPropagation(); toggleMenu(); };
-  document.addEventListener('pointerdown', e => { if (!$('layoutMenu').hidden && !e.target.closest('.menuwrap')) toggleMenu(false); });
-  bindMenuKeys($('layoutMenu'), refocus => toggleMenu(false, refocus));
-  $('layoutMenu').addEventListener('click', async e => {
-    const b = e.target.closest('button'); if (!b) return;
-    toggleMenu(false, true);
-    if (b.dataset.layout) { S.project.active = b.dataset.layout; if (S.view.compare === b.dataset.layout) S.view.compare = null; S.sel.clear(); save(); renderAll(); toast('Switched to ' + layout().name); }
-    else if ('compare' in b.dataset) { S.view.compare = b.dataset.compare || null; renderPlan(); }
-    else if (b.dataset.lact === 'dup') duplicateLayout();
-    else if (b.dataset.lact === 'new') change('New layout', () => { const c = { id: uid('L'), name: 'Layout ' + (S.project.layouts.length + 1), items: [], notes: [], measures: [] }; S.project.layouts.push(c); S.project.active = c.id; S.sel.clear(); });
-    else if (b.dataset.lact === 'rename') { const v = await promptDialog('Rename layout', 'Name', layout().name); if (v) change('Rename layout', () => { layout().name = v; }); }
-    else if (b.dataset.lact === 'del') { if (await confirmDialog('Delete layout?', `“${layout().name}” and its ${layout().items.length} pieces will be removed. You can undo this.`, 'Delete')) change('Delete layout', () => { S.project.layouts = S.project.layouts.filter(l => l.id !== S.project.active); S.project.active = S.project.layouts[0].id; if (S.view.compare === S.project.active) S.view.compare = null; S.sel.clear(); }); }
+  $('moreBtn').onclick = e => { e.stopPropagation(); moreMenu(); };
+  document.addEventListener('pointerdown', e => {
+    if (!$('layoutMenu').hidden && !e.target.closest('.layoutwrap')) toggleMenu(false);
+    if (!$('moreMenu').hidden && !e.target.closest('.morewrap')) moreMenu(false);
   });
+  bindMenuKeys($('layoutMenu'), refocus => toggleMenu(false, refocus));
+  bindMenuKeys($('moreMenu'), refocus => moreMenu(false, refocus));
+  $('layoutMenu').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    toggleMenu(false, true); layoutAction(b);
+  });
+  $('moreMenu').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    moreMenu(false, true);
+    const a = { rename: renameProject, split: () => setMode('split'), list: listDialog, palette: paletteDialog, help: shortcutsDialog }[b.dataset.more];
+    if (a) a(); else layoutAction(b);
+  });
+}
+/* A chosen entry of the layout menu (in either menu). */
+async function layoutAction(b) {
+  if (b.dataset.layout) { S.project.active = b.dataset.layout; if (S.view.compare === b.dataset.layout) S.view.compare = null; S.sel.clear(); save(); renderAll(); toast('Switched to ' + layout().name); }
+  else if ('compare' in b.dataset) { S.view.compare = b.dataset.compare || null; renderPlan(); }
+  else if (b.dataset.lact === 'dup') duplicateLayout();
+  else if (b.dataset.lact === 'new') change('New layout', () => { const c = { id: uid('L'), name: 'Layout ' + (S.project.layouts.length + 1), items: [], notes: [], measures: [] }; S.project.layouts.push(c); S.project.active = c.id; S.sel.clear(); });
+  else if (b.dataset.lact === 'rename') { const v = await promptDialog('Rename layout', 'Name', layout().name); if (v) change('Rename layout', () => { layout().name = v; }); }
+  else if (b.dataset.lact === 'del') { if (await confirmDialog('Delete layout?', `“${layout().name}” and its ${layout().items.length} pieces will be removed. You can undo this.`, 'Delete')) change('Delete layout', () => { S.project.layouts = S.project.layouts.filter(l => l.id !== S.project.active); S.project.active = S.project.layouts[0].id; if (S.view.compare === S.project.active) S.view.compare = null; S.sel.clear(); }); }
 }
 
 /* ---------- dialogs ---------- */
@@ -497,12 +540,12 @@ function openModal(title, html, cls = '') {
   if ($('modal').hidden) { const a = document.activeElement; modalOpener = a && a !== document.body ? a : null; }
   $('modalTitle').textContent = title; $('modalBody').innerHTML = html;
   $('modal').className = 'modal ' + cls; $('modal').hidden = false;
-  $('app').inert = true; syncScrim();
+  $('app').inert = true; syncScrim(); placeToasts();
   const body = $('modalBody');
   (body.querySelector('[autofocus]') || focusables(body)[0] || $('modal')).focus();
 }
 function closeModal(v) {
-  $('modal').hidden = true; $('app').inert = false; syncScrim();
+  $('modal').hidden = true; $('app').inert = false; syncScrim(); placeToasts();
   const o = modalOpener; modalOpener = null;
   // an opener that is gone, hidden or now inert (e.g. in a drawer that closed): fall back to the
   // drawer's toggle on narrow screens, else the plan
@@ -699,6 +742,7 @@ function bindKeys() {
     if (ARROW_KEYS.includes(e.key) && e.target.closest && e.target.closest(ARROW_CONTROLS)) return;
     if (e.key === ' ') { spaceDown = true; $('plan').classList.add('panning'); e.preventDefault(); return; }
     if (e.key === 'Escape' && !$('layoutMenu').hidden) { toggleMenu(false, true); return; }
+    if (e.key === 'Escape' && !$('moreMenu').hidden) { moreMenu(false, true); return; }
     if (e.key === 'Escape' && NARROW.matches && drawerOpen()) { const t = $(drawerOpen() === 'left' ? 'toggleLeft' : 'toggleRight'); setDrawer(null); t.focus(); return; }
     if (e.key === 'Escape') { if (S.view.tool !== 'select') setTool('select'); else { S.sel.clear(); S.selNote = null; S.selMeasure = null; renderAll(); } return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSel(); return; }
@@ -747,7 +791,7 @@ function bindUI() {
   $('toggleLeft').onclick = () => setDrawer(drawerOpen() === 'left' ? null : 'left');
   $('toggleRight').onclick = () => setDrawer(drawerOpen() === 'right' ? null : 'right');
   for (const b of document.querySelectorAll('[data-close-drawer]')) b.onclick = () => setDrawer(null);
-  NARROW.addEventListener('change', () => { if (NARROW.matches) syncScrim(); else setDrawer(null); });
+  NARROW.addEventListener('change', () => { moreMenu(false); if (NARROW.matches) syncScrim(); else setDrawer(null); });
   syncScrim();
 
   // library

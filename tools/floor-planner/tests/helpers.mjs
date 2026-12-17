@@ -8,7 +8,8 @@ export const URL = pathToFileURL(FILE).href;
 export const STORE_KEY = 'stratford-planner-v2';
 
 // require() (unlike import) honours NODE_PATH, where the preinstalled playwright lives.
-const { chromium } = createRequire(import.meta.url)('playwright');
+const { chromium, devices } = createRequire(import.meta.url)('playwright');
+export { devices };
 const opened = new Set();
 
 /**
@@ -17,14 +18,17 @@ const opened = new Set();
  *   storage      {key: string} written to localStorage once, before the first load (not on reloads)
  *   initScript   function or source string run before every page script (on every load)
  *   colorScheme  'light' | 'dark'
+ *   device       optional Playwright device descriptor (e.g. devices['iPhone 13']): its user agent,
+ *                touch, mobile flag and pixel ratio are used; an explicit viewport still wins
  * Returns {browser, context, page, errors}. `errors` collects page errors and console errors
  * (messages containing "GPU stall" are ignored).
  */
-export async function open({ viewport = { width: 1440, height: 900 }, storage, initScript, colorScheme } = {}) {
+export async function open({ viewport, storage, initScript, colorScheme, device } = {}) {
   const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-webgl', '--ignore-gpu-blocklist'] });
   const h = { browser };
   opened.add(h);
-  const context = await browser.newContext({ viewport, deviceScaleFactor: 1, acceptDownloads: true, ...(colorScheme ? { colorScheme } : {}) });
+  const vp = viewport || (device && device.viewport) || { width: 1440, height: 900 };
+  const context = await browser.newContext({ deviceScaleFactor: 1, ...(device || {}), viewport: vp, acceptDownloads: true, ...(colorScheme ? { colorScheme } : {}) });
   if (storage) {
     await context.addInitScript(entries => {
       if (sessionStorage.getItem('__test-seeded')) return;

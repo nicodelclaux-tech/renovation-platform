@@ -29,6 +29,11 @@ three.js included, is inside the file. Work is saved in the browser.
   - Item status and price.
   - A list and budget view.
   - A command palette (⌘K / Ctrl K).
+- **Phones and tablets.** The header compacts below 1180 px; at 980 px and
+  below the library and details become drawers, and the floors and views get
+  their own row. Anything the header has no room for (renaming the project,
+  Split, the command palette and, on phones, layouts, the list and help) is in
+  the **⋯ More** menu. Touch targets are at least 44 px.
 - **Export.** PNG, SVG, PDF (A3, with schedule and notes), CSV, JSON project,
   3D snapshot, GLB model, print, and a share code that can be pasted into
   another copy.

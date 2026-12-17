@@ -248,8 +248,8 @@ const MEASURE = () => {
   const l = planner.layout();
   if (!l.notes.some(n => n.f === planner.state.view.floor && n.kind === 'note')) l.notes.push({ id: 'nA11y', f: planner.state.view.floor, x: 300, y: 300, kind: 'note', text: 'Contrast check' });
   planner.state.sel.clear(); planner.state.selNote = null; planner.renderAll();
-  // prefer a badge on a placed (spent) card, the faintest case
-  const badge = t => { const all = [...document.querySelectorAll('.card .badge')].filter(b => b.textContent === t); return all.find(b => b.closest('.spent')) || all[0]; };
+  // prefer a badge on a placed (spent) card, the faintest case; cards show short text with the full text as the title
+  const badge = t => { const all = [...document.querySelectorAll('.card .badge')].filter(b => (b.title || b.textContent) === t); return all.find(b => b.closest('.spent')) || all[0]; };
   const pick = {
     '"0 left" pill': document.querySelector('.card.spent .qty.zero'),
     'Estimated from photo badge': badge('Estimated from photo'),

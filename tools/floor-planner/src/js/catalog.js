@@ -152,11 +152,12 @@ const INVENTORY_ROWS = [
   ['my:floorlamp', 'Zara floor lamp', 'lamp', 30, 30, 160, '#2f3033', 4, 'Placeholder', 'Two metal LED and two adjustable lamps; verify bases.', 'lighting'],
 ];
 
+/* [status class, full text, short text for the library cards] */
 const SOURCE_INFO = {
-  Order: ['verified', 'From order'], Manufacturer: ['verified', 'Manufacturer spec'],
-  Photo: ['estimate', 'Estimated from photo'], Mixed: ['estimate', 'Partly confirmed'],
-  Provisional: ['check', 'Receipt, axes unclear'], Placeholder: ['check', 'Placeholder size'],
-  Measured: ['verified', 'Measured by you'],
+  Order: ['verified', 'From order', 'From order'], Manufacturer: ['verified', 'Manufacturer spec', 'Maker spec'],
+  Photo: ['estimate', 'Estimated from photo', 'Estimated'], Mixed: ['estimate', 'Partly confirmed', 'Partial'],
+  Provisional: ['check', 'Receipt, axes unclear', 'Axes unclear'], Placeholder: ['check', 'Placeholder size', 'Placeholder'],
+  Measured: ['verified', 'Measured by you', 'Measured'],
 };
 
 /* How much space each shape needs to be usable (cm, in front unless noted). */
