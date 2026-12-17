@@ -31,6 +31,7 @@ function renderAll() {
   if (V3.ready) { mark3d(false); }
   $('layoutName').textContent = layout().name;
   if (document.activeElement !== $('projName')) $('projName').value = S.project.name;
+  $('appTitle').textContent = S.project.name;
   document.title = S.project.name + ' · Furniture planner';
 }
 
@@ -111,7 +112,7 @@ function renderLibrary() {
     ? [['all', 'All'], ['unplaced', 'Not placed'], ['check', 'Needs measuring'], ['rugs', 'Rugs']]
     : [['all', 'All'], ...CATEGORIES, ...(S.project.custom.length ? [['custom', 'Custom']] : [])];
   const cur = LIB.tab === 'mine' ? LIB.filter : LIB.cat;
-  $('libChips').innerHTML = chips.map(([k, n]) => `<button type="button" class="chip${k === cur ? ' on' : ''}" data-chip="${esc(k)}">${esc(n)}</button>`).join('');
+  $('libChips').innerHTML = chips.map(([k, n]) => `<button type="button" class="chip${k === cur ? ' on' : ''}" data-chip="${esc(k)}" aria-pressed="${k === cur}">${esc(n)}</button>`).join('');
   const q = LIB.q.trim().toLowerCase();
   let defs = [...DEFS.values()].filter(d => LIB.tab === 'mine' ? d.own : !d.own).concat(LIB.tab === 'catalogue' ? S.project.custom : []);
   if (q) defs = defs.filter(d => (d.name + ' ' + d.cat + ' ' + d.shape).toLowerCase().includes(q));
@@ -154,7 +155,7 @@ function addItem(ref, x, y) {
   }
   const it = newItem(ref, S.view.floor, Math.round(x), Math.round(y));
   change('Add ' + d.name, () => { layout().items.push(it); S.sel = new Set([it.id]); S.selNote = null; S.selMeasure = null; });
-  if (innerWidth <= 980) $('app').classList.remove('show-left');
+  if (drawerOpen() === 'left') setDrawer(null);
 }
 
 /* ---------- inspector ----------
@@ -409,6 +410,44 @@ function distributeSel(axis) {
   change('Distribute', () => s.forEach((it, i) => { it[k] = round1(a + (b - a) * i / (s.length - 1)); }));
 }
 
+/* ---------- popup menus (role=menu) ----------
+ * Shared keyboard support: ArrowUp/ArrowDown (wrapping), Home and End move between the items,
+ * Escape and Tab close the menu. close(refocus) hides it; refocus asks for focus on its button. */
+function menuItems(menu) { return [...menu.querySelectorAll('[role=menuitem]')].filter(b => !b.disabled && b.getClientRects().length); }
+function menuFocus(menu, i) { const it = menuItems(menu); if (it.length) it[(i % it.length + it.length) % it.length].focus(); }
+function bindMenuKeys(menu, close) {
+  menu.addEventListener('keydown', e => {
+    const i = menuItems(menu).indexOf(document.activeElement);
+    const to = { ArrowDown: i + 1, ArrowUp: i < 0 ? -1 : i - 1, Home: 0, End: -1 }[e.key];
+    if (to != null) { e.preventDefault(); e.stopPropagation(); menuFocus(menu, to); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(true); }
+    else if (e.key === 'Tab') close(true);   // focus goes back to the button, then Tab moves on from there
+  });
+}
+
+/* ---------- drawers ----------
+ * At 980 px and below the library and details panels slide over the stage. While one is open the
+ * scrim sits behind it (tap to close), Escape closes it and the closed drawers are inert. */
+const NARROW = matchMedia('(max-width:980px)');
+function drawerOpen() { const c = $('app').classList; return c.contains('show-left') ? 'left' : c.contains('show-right') ? 'right' : null; }
+/* side: 'left', 'right' or null. Focus inside a drawer that closes goes back to its toggle. */
+function setDrawer(side) {
+  const was = drawerOpen();
+  $('app').classList.toggle('show-left', side === 'left'); $('app').classList.toggle('show-right', side === 'right');
+  for (const [k, t, p] of [['left', 'toggleLeft', 'leftPanel'], ['right', 'toggleRight', 'rightPanel']]) {
+    $(t).setAttribute('aria-expanded', String(side === k));
+    if (was === k && side !== k && $(p).contains(document.activeElement)) $(t).focus();
+  }
+  syncScrim();
+}
+/* The scrim serves the modal (above everything) and an open drawer (under the drawer). */
+function syncScrim() {
+  const narrow = NARROW.matches, side = drawerOpen(), modal = !$('modal').hidden;
+  $('leftPanel').inert = narrow && side !== 'left'; $('rightPanel').inert = narrow && side !== 'right';
+  $('scrim').hidden = !modal && !(narrow && side);
+  $('scrim').classList.toggle('drawer', !modal);
+}
+
 /* ---------- layouts menu ---------- */
 function renderLayoutMenu() {
   const m = $('layoutMenu');
@@ -421,11 +460,13 @@ function renderLayoutMenu() {
     (S.project.layouts.length < 2 ? '<p class="hint" style="padding:0 10px 6px">Duplicate the layout to try an alternative, then compare the two.</p>' : '') +
     (S.project.layouts.length > 1 ? `<hr><button class="mi" type="button" data-lact="del" role="menuitem" style="color:var(--bad)">Delete this layout…</button>` : '');
 }
-function toggleMenu(open) {
-  const m = $('layoutMenu'), b = $('layoutBtn');
+/* refocus: when closing, put focus back on the layout button (Escape, Tab, a chosen item). */
+function toggleMenu(open, refocus) {
+  const m = $('layoutMenu'), b = $('layoutBtn'), was = !m.hidden;
   open = open ?? m.hidden;
   if (open) renderLayoutMenu();
   m.hidden = !open; b.setAttribute('aria-expanded', String(open));
+  if (open) menuFocus(m, 0); else if (refocus && was) b.focus();
 }
 function duplicateLayout() {
   change('Duplicate layout', () => { const c = JSON.parse(JSON.stringify(layout())); c.id = uid('L'); c.name = layout().name + ' (copy)'; c.items.forEach(i => { i.id = uid('i'); }); S.project.layouts.push(c); S.view.compare = S.project.active; S.project.active = c.id; S.sel.clear(); });
@@ -433,9 +474,10 @@ function duplicateLayout() {
 function bindLayoutMenu() {
   $('layoutBtn').onclick = e => { e.stopPropagation(); toggleMenu(); };
   document.addEventListener('pointerdown', e => { if (!$('layoutMenu').hidden && !e.target.closest('.menuwrap')) toggleMenu(false); });
+  bindMenuKeys($('layoutMenu'), refocus => toggleMenu(false, refocus));
   $('layoutMenu').addEventListener('click', async e => {
     const b = e.target.closest('button'); if (!b) return;
-    toggleMenu(false);
+    toggleMenu(false, true);
     if (b.dataset.layout) { S.project.active = b.dataset.layout; if (S.view.compare === b.dataset.layout) S.view.compare = null; S.sel.clear(); save(); renderAll(); toast('Switched to ' + layout().name); }
     else if ('compare' in b.dataset) { S.view.compare = b.dataset.compare || null; renderPlan(); }
     else if (b.dataset.lact === 'dup') duplicateLayout();
@@ -446,13 +488,33 @@ function bindLayoutMenu() {
 }
 
 /* ---------- dialogs ---------- */
-let modalDone = null;
+/* While the dialog is open the app behind it is inert and Tab cycles inside it; on close, focus
+ * returns to the control that opened it (a dialog replacing another keeps the first opener). */
+let modalDone = null, modalOpener = null;
+const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([type=hidden]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+const focusables = root => [...root.querySelectorAll(FOCUSABLE)].filter(el => el.getClientRects().length);
 function openModal(title, html, cls = '') {
+  if ($('modal').hidden) { const a = document.activeElement; modalOpener = a && a !== document.body ? a : null; }
   $('modalTitle').textContent = title; $('modalBody').innerHTML = html;
-  $('modal').className = 'modal ' + cls; $('modal').hidden = false; $('scrim').hidden = false;
-  const f = $('modal').querySelector('[autofocus],input,textarea,select,button.excard,.mbody button'); if (f) f.focus();
+  $('modal').className = 'modal ' + cls; $('modal').hidden = false;
+  $('app').inert = true; syncScrim();
+  const body = $('modalBody');
+  (body.querySelector('[autofocus]') || focusables(body)[0] || $('modal')).focus();
 }
-function closeModal(v) { $('modal').hidden = true; $('scrim').hidden = true; const d = modalDone; modalDone = null; if (d) d(v); }
+function closeModal(v) {
+  $('modal').hidden = true; $('app').inert = false; syncScrim();
+  const o = modalOpener; modalOpener = null;
+  if (o && o.isConnected) o.focus();
+  const d = modalDone; modalDone = null; if (d) d(v);
+}
+function trapTab(e) {
+  const m = $('modal'), f = focusables(m), a = document.activeElement;
+  if (!f.length) { e.preventDefault(); m.focus(); return; }
+  const first = f[0], last = f[f.length - 1];
+  if (!m.contains(a)) { e.preventDefault(); (e.shiftKey ? last : first).focus(); }
+  else if (e.shiftKey && (a === first || a === m)) { e.preventDefault(); last.focus(); }
+  else if (!e.shiftKey && a === last) { e.preventDefault(); first.focus(); }
+}
 function confirmDialog(title, text, ok = 'OK') {
   return new Promise(res => { openModal(title, `<p class="intro">${esc(text)}</p><div class="mfoot"><button class="btn" type="button" data-m="0">Cancel</button><button class="btn primary" type="button" data-m="1" autofocus>${esc(ok)}</button></div>`, 'narrow'); modalDone = v => res(!!v); });
 }
@@ -471,7 +533,8 @@ function promptDialog(title, label, value = '') {
   });
 }
 function bindModal() {
-  $('modalClose').onclick = () => closeModal(); $('scrim').onclick = () => closeModal();
+  $('modalClose').onclick = () => closeModal();
+  $('scrim').onclick = () => { if (!$('modal').hidden) closeModal(); else setDrawer(null); };
   $('modal').addEventListener('click', e => {
     const c = e.target.closest('[data-choice]'); if (c) { closeModal({ choice: c.dataset.choice }); return; }
     const b = e.target.closest('[data-m]'); if (b) closeModal(b.dataset.m === '1');
@@ -499,7 +562,7 @@ function customDialog() {
 }
 
 function shortcutsDialog() {
-  const k = [['Select / pan / measure / note', 'V H M N'], ['Pan while held', 'Space'], ['Rotate 90°', 'R  ·  Shift R'], ['Move', 'Arrows  ·  Shift = 10 cm'], ['Duplicate', '⌘/Ctrl D'], ['Copy / paste', '⌘/Ctrl C  V'], ['Undo / redo', '⌘/Ctrl Z  ·  Shift ⌘/Ctrl Z'], ['Select all on floor', '⌘/Ctrl A'], ['Delete', 'Delete / Backspace'], ['Lock', 'K'], ['Floors', '1 – 5  ·  PgUp PgDn'], ['Plan / split / 3D', 'Tab cycles'], ['Zoom', '+  −  ·  0 to fit'], ['Grid / snap / clearance', 'G  S  C'], ['Distances / labels / original', 'D  L  O'], ['Bypass snapping', 'Hold Alt while dragging'], ['Rotate in 45° steps', 'Hold Shift on the round handle'], ['Command palette', '⌘/Ctrl K']];
+  const k = [['Select / pan / measure / note', 'V H M N'], ['Pan while held', 'Space'], ['Select next / previous piece', ']  ·  ['], ['Rotate 90°', 'R  ·  Shift R'], ['Move', 'Arrows  ·  Shift = 10 cm'], ['Duplicate', '⌘/Ctrl D'], ['Copy / paste', '⌘/Ctrl C  V'], ['Undo / redo', '⌘/Ctrl Z  ·  Shift ⌘/Ctrl Z'], ['Select all on floor', '⌘/Ctrl A'], ['Delete', 'Delete / Backspace'], ['Lock', 'K'], ['Floors', '1 – 5  ·  PgUp PgDn'], ['Plan / split / 3D', '` cycles'], ['Zoom', '+  −  ·  0 to fit'], ['Grid / snap / clearance', 'G  S  C'], ['Distances / labels / original', 'D  L  O'], ['Bypass snapping', 'Hold Alt while dragging'], ['Rotate in 45° steps', 'Hold Shift on the round handle'], ['Command palette', '⌘/Ctrl K']];
   openModal('Shortcuts and tips', `<div class="kbd">${k.map(([a, b]) => `<div><span>${a}</span><kbd>${b}</kbd></div>`).join('')}</div>
   <h3 style="font-size:13px;margin:18px 0 6px">How to use it</h3><div class="about">
   <p>Drag pieces from <b>My furniture</b> or the <b>Library</b> onto the plan. Drag to move, use the round handle to rotate and the square handles to resize. Pieces snap to walls, to the 5 cm grid and into line with each other.</p>
@@ -548,7 +611,7 @@ function listDialog() {
 /* ---------- command palette ---------- */
 function commands() {
   const c = [
-    ['Plan view', () => setMode('2d'), 'Tab'], ['Split view', () => setMode('split')], ['3D view', () => setMode('3d')],
+    ['Plan view', () => setMode('2d'), '`'], ['Split view', () => setMode('split')], ['3D view', () => setMode('3d')],
     ...PLAN.map((F, i) => [`Go to ${F.name} floor`, () => setFloor(i), String(i + 1)]),
     ['Fit floor to screen', fitView, '0'], ['Toggle grid', () => setToggle('grid'), 'G'], ['Toggle snapping', () => setToggle('snap'), 'S'],
     ['Toggle clearance zones', () => setToggle('clearances'), 'C'], ['Toggle distances', () => setToggle('dims'), 'D'], ['Toggle original drawing', () => setToggle('underlay'), 'O'],
@@ -589,11 +652,21 @@ async function resetProject() {
 }
 
 /* ---------- keyboard ---------- */
+const CONTROLS = 'button, a, [role=button], [role=tab], [role=menuitem], select, input, textarea, [contenteditable]';
+const CONTROL_KEYS = [' ', 'Enter', 'Delete', 'Backspace', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
+/* Select exactly one piece: the next (dir 1) or previous (-1) on this floor in layout order, wrapping. */
+function cycleSelection(dir) {
+  const items = floorItems(); if (!items.length) return;
+  const cur = items.findIndex(i => S.sel.has(i.id));
+  const it = items[cur < 0 ? (dir > 0 ? 0 : items.length - 1) : (cur + dir + items.length) % items.length];
+  S.sel = new Set([it.id]); S.selNote = null; S.selMeasure = null;
+  focusItem(it); renderAll();
+}
 function bindKeys() {
   addEventListener('keydown', e => {
     const tag = e.target.tagName, typing = /INPUT|TEXTAREA|SELECT/.test(tag) || e.target.isContentEditable;
     const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
-    if (!$('modal').hidden) { if (e.key === 'Escape') closeModal(); return; }
+    if (!$('modal').hidden) { if (e.key === 'Escape') closeModal(); else if (e.key === 'Tab') trapTab(e); return; }
     if (mod && k === 'k') { e.preventDefault(); paletteDialog(); return; }
     if (typing) { if (e.key === 'Escape') e.target.blur(); return; }
     if (V3.walk && V3.visible) {
@@ -607,11 +680,16 @@ function bindKeys() {
     if (mod && k === 'c') { const sel = selectedItems(); if (sel.length) { S.clipboard = JSON.stringify(sel); toast(`Copied ${sel.length} ${sel.length === 1 ? 'piece' : 'pieces'}`); } return; }
     if (mod && k === 'v') { if (S.clipboard) { const src = JSON.parse(S.clipboard); change('Paste', () => { const [cx, cy] = viewCentre(); const ax = src.reduce((a, i) => a + i.x, 0) / src.length, ay = src.reduce((a, i) => a + i.y, 0) / src.length; const c = src.map(i => ({ ...i, id: uid('i'), f: S.view.floor, x: round1(i.x - ax + cx), y: round1(i.y - ay + cy) })); layout().items.push(...c); S.sel = new Set(c.map(i => i.id)); }); } return; }
     if (mod) return;
+    // keys a focused control handles itself (arrows and Delete act on the plan only from the plan or body)
+    if (CONTROL_KEYS.includes(e.key) && e.target.closest && e.target.closest(CONTROLS)) return;
     if (e.key === ' ') { spaceDown = true; $('plan').classList.add('panning'); e.preventDefault(); return; }
+    if (e.key === 'Escape' && !$('layoutMenu').hidden) { toggleMenu(false, true); return; }
+    if (e.key === 'Escape' && NARROW.matches && drawerOpen()) { const t = $(drawerOpen() === 'left' ? 'toggleLeft' : 'toggleRight'); setDrawer(null); t.focus(); return; }
     if (e.key === 'Escape') { if (S.view.tool !== 'select') setTool('select'); else { S.sel.clear(); S.selNote = null; S.selMeasure = null; renderAll(); } return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSel(); return; }
     if (e.key === '?') { shortcutsDialog(); return; }
-    if (e.key === 'Tab') { e.preventDefault(); setMode({ '2d': 'split', split: '3d', '3d': '2d' }[S.view.mode]); return; }
+    if (e.key === '`') { e.preventDefault(); setMode({ '2d': 'split', split: '3d', '3d': '2d' }[S.view.mode]); return; }
+    if (e.key === '[' || e.key === ']') { e.preventDefault(); cycleSelection(e.key === ']' ? 1 : -1); return; }
     if (e.key === 'PageUp') { setFloor(Math.min(PLAN.length - 1, S.view.floor + 1)); return; }
     if (e.key === 'PageDown') { setFloor(Math.max(0, S.view.floor - 1)); return; }
     if (/^[1-5]$/.test(e.key)) { setFloor(+e.key - 1); return; }
@@ -648,12 +726,14 @@ function bindUI() {
   $('undoBtn').onclick = undo; $('redoBtn').onclick = redo;
   $('listBtn').onclick = listDialog; $('exportBtn').onclick = exportDialog; $('paletteBtn').onclick = paletteDialog; $('helpBtn').onclick = shortcutsDialog;
   $('customBtn').onclick = customDialog;
-  $('warnBtn').onclick = () => { S.sel.clear(); S.selNote = null; S.selMeasure = null; renderAll(); $('app').classList.add('show-right'); };
+  $('warnBtn').onclick = () => { S.sel.clear(); S.selNote = null; S.selMeasure = null; renderAll(); setDrawer('right'); };
   $('projName').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } };
   $('projName').onchange = e => change('Rename project', () => { S.project.name = e.target.value.trim() || '19 Stratford Road'; });
-  $('toggleLeft').onclick = () => { $('app').classList.toggle('show-left'); $('app').classList.remove('show-right'); };
-  $('toggleRight').onclick = () => { $('app').classList.toggle('show-right'); $('app').classList.remove('show-left'); };
-  $('stage').addEventListener('pointerdown', () => { if (innerWidth <= 980) $('app').classList.remove('show-left'); });
+  $('toggleLeft').onclick = () => setDrawer(drawerOpen() === 'left' ? null : 'left');
+  $('toggleRight').onclick = () => setDrawer(drawerOpen() === 'right' ? null : 'right');
+  for (const b of document.querySelectorAll('[data-close-drawer]')) b.onclick = () => setDrawer(null);
+  NARROW.addEventListener('change', () => { if (NARROW.matches) syncScrim(); else setDrawer(null); });
+  syncScrim();
 
   // library
   for (const b of document.querySelectorAll('[data-lib]')) b.onclick = () => { LIB.tab = b.dataset.lib; renderLibrary(); };
@@ -665,8 +745,10 @@ function bindUI() {
   // sends no click: when that happened, add the pressed card on release instead.
   let lost = null;
   list.addEventListener('pointerdown', e => { const c = e.target.closest('[data-ref]'); lost = null; blurInspector(); if (c && !c.isConnected) lost = c.dataset.ref; });
-  list.addEventListener('pointerup', () => { const ref = lost; lost = null; if (ref) addItem(ref); });
-  list.addEventListener('click', e => { const c = e.target.closest('[data-ref]'); if (c) addItem(c.dataset.ref); });
+  // after a pointer add, the plan takes focus so arrows and Delete act on the new piece
+  const toPlan = () => { if (!$('planPane').hidden) $('plan').focus({ preventScroll: true }); };
+  list.addEventListener('pointerup', () => { const ref = lost; lost = null; if (ref) { addItem(ref); toPlan(); } });
+  list.addEventListener('click', e => { const c = e.target.closest('[data-ref]'); if (c) { addItem(c.dataset.ref); if (e.detail) toPlan(); } });
   list.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.ref) { e.preventDefault(); addItem(e.target.dataset.ref); } });
 
   // 3D toolbar

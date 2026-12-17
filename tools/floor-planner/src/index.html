@@ -15,11 +15,12 @@
 <body>
 <div id="app" class="app">
   <header class="top">
+    <h1 class="sr" id="appTitle">19 Stratford Road</h1>
     <div class="brand">
       <svg class="mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M4 28V12L16 4l12 8v16H19v-9h-6v9z" fill="currentColor"/><rect x="13" y="19" width="6" height="9" fill="#ffd84a"/></svg>
       <input id="projName" class="projname" aria-label="Project name" spellcheck="false">
     </div>
-    <button class="icon only-narrow" id="toggleLeft" type="button" aria-label="Show library" title="Library"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h10"/></svg></button>
+    <button class="icon only-narrow" id="toggleLeft" type="button" aria-label="Show library" aria-controls="leftPanel" aria-expanded="false" title="Library"><svg viewBox="0 0 24 24"><path d="M4 5h16M4 12h16M4 19h10"/></svg></button>
     <nav id="floors" class="seg floors" aria-label="Floors"></nav>
     <div class="seg modes" role="group" aria-label="View">
       <button type="button" data-mode="2d" aria-pressed="true">Plan</button>
@@ -39,10 +40,11 @@
     <button class="btn primary" id="exportBtn" type="button"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 21h14"/></svg><span class="hide-narrow">Export</span></button>
     <button class="icon hide-narrow" id="paletteBtn" type="button" title="Command palette (Ctrl/⌘ K)" aria-label="Command palette"><svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg></button>
     <button class="icon" id="helpBtn" type="button" title="Shortcuts and help (?)" aria-label="Help"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17h.01"/></svg></button>
-    <button class="icon only-narrow" id="toggleRight" type="button" aria-label="Show details" title="Details"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg></button>
+    <button class="icon only-narrow" id="toggleRight" type="button" aria-label="Show details" aria-controls="rightPanel" aria-expanded="false" title="Details"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg></button>
   </header>
 
   <aside class="panel left" id="leftPanel" aria-label="Object library">
+    <div class="dhead"><span>Library</span><button class="icon" type="button" data-close-drawer aria-label="Close library"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
     <div class="ptabs" role="tablist">
       <button type="button" role="tab" data-lib="mine" aria-selected="true">My furniture</button>
       <button type="button" role="tab" data-lib="catalogue" aria-selected="false">Library</button>
@@ -72,13 +74,13 @@
         </div>
         <label class="opacity" id="underlayCtl" hidden>Opacity<input id="underlayOpacity" type="range" min="0.1" max="1" step="0.05"></label>
       </div>
-      <svg id="plan" class="plan" role="application" aria-label="Interactive floor plan. Use the library to add furniture; arrow keys move the selection.">
+      <svg id="plan" class="plan" role="application" tabindex="0" aria-label="Interactive floor plan. Use the library to add furniture; [ and ] select the next or previous piece, arrow keys move the selection, Delete removes it.">
         <style id="planStyle"></style>
         <defs id="planDefs"></defs>
         <g id="lyBase"></g><g id="lyGhost"></g><g id="lyClear"></g><g id="lyItems"></g><g id="lyLabels"></g><g id="lyDims"></g><g id="lyNotes"></g><g id="lyUI"></g>
       </svg>
       <div class="float br navbox">
-        <svg id="minimap" class="minimap" aria-label="Overview map"><g id="mmBody"></g><rect id="mmView" class="mmview" vector-effect="non-scaling-stroke"/></svg>
+        <svg id="minimap" class="minimap" role="img" aria-label="Overview map"><g id="mmBody"></g><rect id="mmView" class="mmview" vector-effect="non-scaling-stroke"/></svg>
         <div class="seg zoom">
           <button type="button" id="zoomOut" aria-label="Zoom out" title="Zoom out (−)">−</button>
           <button type="button" id="zoomFit" title="Fit floor (0)"><span id="zoomPct">100%</span></button>
@@ -107,6 +109,7 @@
   </main>
 
   <aside class="panel right" id="rightPanel" aria-label="Details">
+    <div class="dhead"><span>Details</span><button class="icon" type="button" data-close-drawer aria-label="Close details"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
     <div id="inspector" class="inspector"></div>
   </aside>
 
@@ -120,7 +123,7 @@
 </div>
 
 <div class="scrim" id="scrim" hidden></div>
-<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" hidden>
+<div class="modal" id="modal" role="dialog" aria-modal="true" aria-labelledby="modalTitle" tabindex="-1" hidden>
   <div class="mhead"><h2 id="modalTitle"></h2><button class="icon" type="button" id="modalClose" aria-label="Close"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
   <div class="mbody" id="modalBody"></div>
 </div>

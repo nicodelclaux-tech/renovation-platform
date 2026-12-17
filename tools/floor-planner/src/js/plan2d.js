@@ -3,6 +3,9 @@
  * World units are centimetres. The camera maps world → screen with scale s.
  * ------------------------------------------------------------------------- */
 
+/* Note pin colours, shared with the exports and the inspector chips (.kind-*): white numbers on them reach 4.5:1. */
+const NOTE_COLOURS = { keep: '#1a7a50', compromise: '#a35f00', unplaced: '#c8402f', note: '#2b6cb0' };
+
 const SVGNS = 'http://www.w3.org/2000/svg';
 const cams = {};            // per-floor camera memory
 let cam = { x: 0, y: 0, s: 0.5 };
@@ -185,9 +188,8 @@ function renderDynamic() {
   $('lyDims').innerHTML = dm;
 
   // notes
-  const KIND = { keep: '#1f8a5b', compromise: '#c77700', unplaced: '#c8402f', note: '#2b6cb0' };
   $('lyNotes').innerHTML = layout().notes.filter(n => n.f === S.view.floor).map((n, i) =>
-    `<g class="pin${S.selNote === n.id ? ' on' : ''}" data-note="${esc(n.id)}" transform="translate(${Number(n.x)} ${Number(n.y)}) scale(${Number(k)})"><path d="M0 0C-9-11-12-15-12-21A12 12 0 1 1 12-21C12-15 9-11 0 0Z" fill="${esc(KIND[n.kind] || KIND.note)}" stroke="#fff" stroke-width="2"/><text x="0" y="-17" text-anchor="middle" fill="#fff" style="font:800 11px Manrope,system-ui,sans-serif">${i + 1}</text></g>`).join('');
+    `<g class="pin${S.selNote === n.id ? ' on' : ''}" data-note="${esc(n.id)}" transform="translate(${Number(n.x)} ${Number(n.y)}) scale(${Number(k)})"><path d="M0 0C-9-11-12-15-12-21A12 12 0 1 1 12-21C12-15 9-11 0 0Z" fill="${esc(NOTE_COLOURS[n.kind] || NOTE_COLOURS.note)}" stroke="#fff" stroke-width="2"/><text x="0" y="-17" text-anchor="middle" fill="#fff" style="font:800 11px Manrope,system-ui,sans-serif">${i + 1}</text></g>`).join('');
 
   renderClearances();
   renderSelectionUI();

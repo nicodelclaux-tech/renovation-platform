@@ -44,7 +44,7 @@ function floorSVG(f, o = {}) {
     s += `<text class="il" x="${Number(it.x)}" y="${Number(it.y) + 3}" style="font-size:10px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.8)' : 'rgba(0,0,0,.5)'};stroke-width:2.2px">${esc(name.length > max ? name.slice(0, max) + '…' : name)}</text>`;
   }
   if (o.notes !== false) layout().notes.filter(n => n.f === f).forEach((n, i) => {
-    const col = { keep: '#1f8a5b', compromise: '#c77700', unplaced: '#c8402f' }[n.kind] || '#2b6cb0';
+    const col = NOTE_COLOURS[n.kind] || NOTE_COLOURS.note;
     s += `<g transform="translate(${Number(n.x)} ${Number(n.y)})"><path d="M0 0C-9-11-12-15-12-21A12 12 0 1 1 12-21C12-15 9-11 0 0Z" fill="${esc(col)}" stroke="#fff" stroke-width="2"/><text x="0" y="-17" text-anchor="middle" fill="#fff" style="font:800 11px Manrope,Helvetica,sans-serif">${i + 1}</text></g>`;
   });
   for (const m of layout().measures.filter(m => m.f === f)) {
