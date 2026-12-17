@@ -129,7 +129,7 @@ export async function importedFileIsRepairedAndCustomRefsRemapped() {
   // two repairs: the custom id and the notes; the remapped ref is not damage
   const { page, errors } = await open();
   await page.setInputFiles('#fileIn', { name: 'p.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(p)) });
-  await page.click('#modal [data-m="0"]'); // add alongside
+  await page.click('#modal [data-choice="add"]'); // add alongside
   await page.waitForTimeout(300);
   const res = await page.evaluate(() => ({ custom: planner.state.project.custom, l: planner.layout() }));
   assert.equal(res.custom.length, 1, 'custom piece imported');

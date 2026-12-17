@@ -6,7 +6,7 @@
 
 const IN_FRAME = (() => { try { return window.self !== window.top; } catch { return true; } })();
 let DOWNLOADS = null;
-try { window.claude?.use?.('downloads').then(d => { DOWNLOADS = d; }).catch(() => { }); } catch { }
+try { Promise.resolve(window.claude?.use?.('downloads')).then(d => { if (d && typeof d.save === 'function') DOWNLOADS = d; }).catch(() => { }); } catch { }
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const baseName = () => slug(S.project.name) + '-' + slug(layout().name);
@@ -19,6 +19,8 @@ async function saveFile(name, data) {
       if (e && e.code === 'declined') { toast('Download cancelled'); return; }
       if (e && e.code === 'rate_limited') { toast('Another download is waiting – try again in a moment'); return; }
       if (e && e.code === 'rejected_extension' && /\.glb$/.test(name)) { return saveFile(name.replace(/\.glb$/, '.zip'), await zipStore([[name, new Uint8Array(await blob.arrayBuffer())]])); }
+      if (e && e.code === 'host_unavailable') { toast('Open the planner in a browser on a computer to save files'); return; }
+      toast('Couldn\'t save the file'); return;
     }
   }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name;
@@ -39,15 +41,15 @@ function floorSVG(f, o = {}) {
   for (const it of items) {
     if (isRug(it) || Math.min(it.w, it.d) < 30) continue;
     const c = it.color || def(it.ref).color, light = luma(c) > 0.55, name = itemName(it), max = Math.max(it.w, it.d) / 6.5;
-    s += `<text class="il" x="${it.x}" y="${it.y + 3}" style="font-size:10px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.8)' : 'rgba(0,0,0,.5)'};stroke-width:2.2px">${esc(name.length > max ? name.slice(0, max) + '…' : name)}</text>`;
+    s += `<text class="il" x="${Number(it.x)}" y="${Number(it.y) + 3}" style="font-size:10px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.8)' : 'rgba(0,0,0,.5)'};stroke-width:2.2px">${esc(name.length > max ? name.slice(0, max) + '…' : name)}</text>`;
   }
   if (o.notes !== false) layout().notes.filter(n => n.f === f).forEach((n, i) => {
     const col = { keep: '#1f8a5b', compromise: '#c77700', unplaced: '#c8402f' }[n.kind] || '#2b6cb0';
-    s += `<g transform="translate(${n.x} ${n.y})"><path d="M0 0C-9-11-12-15-12-21A12 12 0 1 1 12-21C12-15 9-11 0 0Z" fill="${col}" stroke="#fff" stroke-width="2"/><text x="0" y="-17" text-anchor="middle" fill="#fff" style="font:800 11px Manrope,Helvetica,sans-serif">${i + 1}</text></g>`;
+    s += `<g transform="translate(${Number(n.x)} ${Number(n.y)})"><path d="M0 0C-9-11-12-15-12-21A12 12 0 1 1 12-21C12-15 9-11 0 0Z" fill="${esc(col)}" stroke="#fff" stroke-width="2"/><text x="0" y="-17" text-anchor="middle" fill="#fff" style="font:800 11px Manrope,Helvetica,sans-serif">${i + 1}</text></g>`;
   });
   for (const m of layout().measures.filter(m => m.f === f)) {
     const len = Math.hypot(m.x2 - m.x1, m.y2 - m.y1), mx = (m.x1 + m.x2) / 2, my = (m.y1 + m.y2) / 2;
-    s += `<line x1="${m.x1}" y1="${m.y1}" x2="${m.x2}" y2="${m.y2}" stroke="#101418" stroke-width="1.5"/><rect x="${mx - 26}" y="${my - 9}" width="52" height="18" rx="4" fill="#ffd84a"/><text x="${mx}" y="${my + 4}" text-anchor="middle" style="font:800 11px Manrope,Helvetica,sans-serif" fill="#101418">${(len / 100).toFixed(2)} m</text>`;
+    s += `<line x1="${Number(m.x1)}" y1="${Number(m.y1)}" x2="${Number(m.x2)}" y2="${Number(m.y2)}" stroke="#101418" stroke-width="1.5"/><rect x="${mx - 26}" y="${my - 9}" width="52" height="18" rx="4" fill="#ffd84a"/><text x="${mx}" y="${my + 4}" text-anchor="middle" style="font:800 11px Manrope,Helvetica,sans-serif" fill="#101418">${(len / 100).toFixed(2)} m</text>`;
   }
   if (foot) {
     const ty = b[1] + b[3] + pad + 20;
@@ -165,7 +167,12 @@ function makePDF(jpgs, pw, ph) {
 
 /* ---------- CSV / JSON ---------- */
 function exportCSV() {
-  const q = v => /[",\n]/.test(String(v)) ? '"' + String(v).replace(/"/g, '""') + '"' : String(v ?? '');
+  // text cells starting with a formula trigger get a leading ' so spreadsheets show them as text; numbers stay numeric
+  const q = v => {
+    let t = String(v ?? '');
+    if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(t)) t = "'" + t;
+    return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
+  };
   const rows = [['Layout', 'Floor', 'Room', 'Piece', 'Source', 'Width cm', 'Depth cm', 'Height cm', 'Status', 'Price GBP', 'Link', 'Notes', 'Fit issues']];
   for (const it of layout().items) {
     const D = def(it.ref), room = roomAt(it.f, it.x, it.y);
@@ -235,8 +242,14 @@ function pasteDialog() {
 }
 function mergeLayouts(p) {
   change('Import layout', () => {
-    for (const c of p.custom || []) if (!S.project.custom.some(x => x.id === c.id)) S.project.custom.push(c);
-    for (const l of p.layouts) { const c = JSON.parse(JSON.stringify(l)); c.id = uid('L'); c.name = l.name + ' (imported)'; S.project.layouts.push(c); S.project.active = c.id; }
+    // incoming custom pieces always get fresh ids so a local definition is never shadowed
+    const remap = new Map();
+    for (const c of p.custom || []) { const n = uid('c:'); remap.set(c.id, n); S.project.custom.push({ ...JSON.parse(JSON.stringify(c)), id: n }); }
+    for (const l of p.layouts) {
+      const c = JSON.parse(JSON.stringify(l)); c.id = uid('L'); c.name = l.name + ' (imported)';
+      for (const i of c.items) if (remap.has(i.ref)) i.ref = remap.get(i.ref);
+      S.project.layouts.push(c); S.project.active = c.id;
+    }
     S.sel.clear();
   });
   toast('Imported ' + layout().name);
@@ -248,8 +261,10 @@ async function importFile(file) {
     if (p && p.version === 1 && Array.isArray(p.pieces)) { const items = migrateLegacy(p.pieces); change('Import layout', () => { S.project.layouts.push({ id: uid('L'), name: String(p.name || 'Imported').slice(0, 195) + ' (v1)', items, notes: [], measures: [] }); S.project.active = S.project.layouts[S.project.layouts.length - 1].id; }); toast('Imported version 1 layout'); return; }
     const res = normalise(p); if (!res) throw 0;
     const q = res.project;
-    if (await confirmDialog('Open this project?', `Replace everything with “${q.name}” (${q.layouts.length} layouts)? Choose Cancel to add its layouts alongside yours.`, 'Replace')) change('Open project', () => { S.project = q; S.sel.clear(); });
-    else mergeLayouts(q);
+    const choice = await choiceDialog('Open this project?', `“${q.name}” has ${q.layouts.length} ${q.layouts.length === 1 ? 'layout' : 'layouts'}. Replace everything in your project with it, or add its layouts alongside yours?`, [['add', 'Add as new layouts'], ['replace', 'Replace my project', true]]);
+    if (choice === 'replace') change('Open project', () => { S.project = q; S.sel.clear(); });
+    else if (choice === 'add') mergeLayouts(q);
+    else return;
     repairedToast(res);
   } catch { toast('That file is not a planner project'); }
 }

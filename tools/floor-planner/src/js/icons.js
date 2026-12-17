@@ -15,14 +15,14 @@ function shade(h, amt) {
 function luma(h) { const [r, g, b] = hexToRgb(h); return (0.299 * r + 0.587 * g + 0.114 * b) / 255; }
 
 const R = (x, y, w, h, fill, o = {}) =>
-  `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(w, 0).toFixed(1)}" height="${Math.max(h, 0).toFixed(1)}"${o.rx ? ` rx="${o.rx.toFixed(1)}"` : ''} fill="${fill}"${o.s ? ` stroke="${o.s}" stroke-width="${o.sw || 0.8}"` : ''}${o.op ? ` fill-opacity="${o.op}"` : ''}/>`;
+  `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${Math.max(w, 0).toFixed(1)}" height="${Math.max(h, 0).toFixed(1)}"${o.rx ? ` rx="${o.rx.toFixed(1)}"` : ''} fill="${esc(fill)}"${o.s ? ` stroke="${esc(o.s)}" stroke-width="${Number(o.sw) || 0.8}"` : ''}${o.op ? ` fill-opacity="${Number(o.op)}"` : ''}/>`;
 const C = (cx, cy, r, fill, o = {}) =>
-  `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${Math.max(r, 0).toFixed(1)}" fill="${fill}"${o.s ? ` stroke="${o.s}" stroke-width="${o.sw || 0.8}"` : ''}/>`;
+  `<circle cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="${Math.max(r, 0).toFixed(1)}" fill="${esc(fill)}"${o.s ? ` stroke="${esc(o.s)}" stroke-width="${Number(o.sw) || 0.8}"` : ''}/>`;
 const E = (cx, cy, rx, ry, fill, o = {}) =>
-  `<ellipse cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" rx="${Math.max(rx, 0).toFixed(1)}" ry="${Math.max(ry, 0).toFixed(1)}" fill="${fill}"${o.s ? ` stroke="${o.s}" stroke-width="${o.sw || 0.8}"` : ''}/>`;
+  `<ellipse cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" rx="${Math.max(rx, 0).toFixed(1)}" ry="${Math.max(ry, 0).toFixed(1)}" fill="${esc(fill)}"${o.s ? ` stroke="${esc(o.s)}" stroke-width="${Number(o.sw) || 0.8}"` : ''}/>`;
 const L = (x1, y1, x2, y2, c, sw = 0.8) =>
-  `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${c}" stroke-width="${sw}" stroke-linecap="round"/>`;
-const PATH = (d, fill, o = {}) => `<path d="${d}" fill="${fill}"${o.s ? ` stroke="${o.s}" stroke-width="${o.sw || 0.8}"` : ''}/>`;
+  `<line x1="${x1.toFixed(1)}" y1="${y1.toFixed(1)}" x2="${x2.toFixed(1)}" y2="${y2.toFixed(1)}" stroke="${esc(c)}" stroke-width="${Number(sw)}" stroke-linecap="round"/>`;
+const PATH = (d, fill, o = {}) => `<path d="${esc(d)}" fill="${esc(fill)}"${o.s ? ` stroke="${esc(o.s)}" stroke-width="${Number(o.sw) || 0.8}"` : ''}/>`;
 
 function sofaIcon(w, d, c, seats) {
   const X = -w / 2, Y = -d / 2, line = shade(c, -0.22), back = shade(c, -0.1), arm = shade(c, -0.06);

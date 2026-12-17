@@ -87,7 +87,7 @@ function renderLibrary() {
     ? [['all', 'All'], ['unplaced', 'Not placed'], ['check', 'Needs measuring'], ['rugs', 'Rugs']]
     : [['all', 'All'], ...CATEGORIES, ...(S.project.custom.length ? [['custom', 'Custom']] : [])];
   const cur = LIB.tab === 'mine' ? LIB.filter : LIB.cat;
-  $('libChips').innerHTML = chips.map(([k, n]) => `<button type="button" class="chip${k === cur ? ' on' : ''}" data-chip="${k}">${esc(n)}</button>`).join('');
+  $('libChips').innerHTML = chips.map(([k, n]) => `<button type="button" class="chip${k === cur ? ' on' : ''}" data-chip="${esc(k)}">${esc(n)}</button>`).join('');
   const q = LIB.q.trim().toLowerCase();
   let defs = [...DEFS.values()].filter(d => LIB.tab === 'mine' ? d.own : !d.own).concat(LIB.tab === 'catalogue' ? S.project.custom : []);
   if (q) defs = defs.filter(d => (d.name + ' ' + d.cat + ' ' + d.shape).toLowerCase().includes(q));
@@ -99,9 +99,9 @@ function renderLibrary() {
   else if (LIB.cat !== 'all') defs = defs.filter(d => d.cat === LIB.cat);
   const card = d => {
     const left = d.own ? d.qty - placedCount(d.id) : null;
-    const src = d.own && SOURCE_INFO[d.q] ? `<span class="badge ${SOURCE_INFO[d.q][0]}">${SOURCE_INFO[d.q][1]}</span>` : '';
+    const src = d.own && SOURCE_INFO[d.q] ? `<span class="badge ${esc(SOURCE_INFO[d.q][0])}">${esc(SOURCE_INFO[d.q][1])}</span>` : '';
     return `<div class="card${left === 0 ? ' dim' : ''}" draggable="true" data-ref="${esc(d.id)}" tabindex="0" role="button" aria-label="Add ${esc(d.name)}">` +
-      `<div class="thumb">${iconThumb(d)}</div><div><div class="cname">${esc(d.name)}</div><div class="cmeta">${d.w} × ${d.d} cm ${src}</div></div>` +
+      `<div class="thumb">${iconThumb(d)}</div><div><div class="cname">${esc(d.name)}</div><div class="cmeta">${Number(d.w)} × ${Number(d.d)} cm ${src}</div></div>` +
       (d.own ? `<span class="qty${left ? '' : ' zero'}" title="${Math.max(0, left)} of ${d.qty} not yet placed in this layout">${Math.max(0, left)} left</span>` : '') + '</div>';
   };
   let html = '';
@@ -167,20 +167,20 @@ function itemPanel(it) {
   ${D.hint ? `<div class="note-hint">${esc(D.hint)}</div>` : ''}
   <h3>Size</h3>
   <div class="fields">
-    <label class="f">Width<span class="unit" data-u="cm"><input id="fW" type="number" min="5" max="1000" step="1" value="${it.w}" inputmode="decimal"></span></label>
-    <label class="f">Depth<span class="unit" data-u="cm"><input id="fD" type="number" min="5" max="1000" step="1" value="${it.d}" inputmode="decimal"></span></label>
-    <label class="f">Height<span class="unit" data-u="cm"><input id="fH" type="number" min="1" max="400" step="1" value="${it.h}" inputmode="decimal"></span></label>
+    <label class="f">Width<span class="unit" data-u="cm"><input id="fW" type="number" min="5" max="1000" step="1" value="${Number(it.w)}" inputmode="decimal"></span></label>
+    <label class="f">Depth<span class="unit" data-u="cm"><input id="fD" type="number" min="5" max="1000" step="1" value="${Number(it.d)}" inputmode="decimal"></span></label>
+    <label class="f">Height<span class="unit" data-u="cm"><input id="fH" type="number" min="1" max="400" step="1" value="${Number(it.h)}" inputmode="decimal"></span></label>
   </div>
   <h3>Position</h3>
   <div class="fields">
-    <label class="f">Across<span class="unit" data-u="cm"><input id="fX" type="number" step="1" value="${round1(it.x)}"></span></label>
-    <label class="f">Down<span class="unit" data-u="cm"><input id="fY" type="number" step="1" value="${round1(it.y)}"></span></label>
-    <label class="f">Rotation<span class="unit" data-u="°"><input id="fRot" type="number" step="1" value="${round1(it.rot)}"></span></label>
+    <label class="f">Across<span class="unit" data-u="cm"><input id="fX" type="number" step="1" value="${Number(round1(it.x))}"></span></label>
+    <label class="f">Down<span class="unit" data-u="cm"><input id="fY" type="number" step="1" value="${Number(round1(it.y))}"></span></label>
+    <label class="f">Rotation<span class="unit" data-u="°"><input id="fRot" type="number" step="1" value="${Number(round1(it.rot))}"></span></label>
   </div>
   <div class="row" style="margin-top:8px">
     <button class="btn sm" type="button" data-act="rotL" title="Rotate 90° anticlockwise (Shift R)">⟲ 90°</button>
     <button class="btn sm" type="button" data-act="rotR" title="Rotate 90° clockwise (R)">⟳ 90°</button>
-    <label class="f" style="flex:1 1 110px"><select id="fFloor" aria-label="Move to floor">${PLAN.map((F, i) => `<option value="${i}"${i === it.f ? ' selected' : ''}>${F.name} floor</option>`).join('')}</select></label>
+    <label class="f" style="flex:1 1 110px"><select id="fFloor" aria-label="Move to floor">${PLAN.map((F, i) => `<option value="${Number(i)}"${i === it.f ? ' selected' : ''}>${F.name} floor</option>`).join('')}</select></label>
   </div>
   <h3>Clear space around it</h3>
   <div class="fields" style="grid-template-columns:repeat(4,minmax(0,1fr))">
@@ -188,10 +188,10 @@ function itemPanel(it) {
   </div>
   <h3>Fit check</h3>${issueList(it)}
   <h3>Finish</h3>
-  <div class="swatches">${SWATCHES.map(c => `<button type="button" class="sw${(it.color || '').toLowerCase() === c ? ' on' : ''}" style="background:${c}" data-color="${c}" aria-label="Colour ${c}"></button>`).join('')}
-    <input type="color" class="swpick" id="fColor" value="${it.color || D.color}" aria-label="Custom colour"></div>
+  <div class="swatches">${SWATCHES.map(c => `<button type="button" class="sw${(it.color || '').toLowerCase() === c ? ' on' : ''}" style="background:${esc(c)}" data-color="${esc(c)}" aria-label="Colour ${esc(c)}"></button>`).join('')}
+    <input type="color" class="swpick" id="fColor" value="${esc(it.color || D.color)}" aria-label="Custom colour"></div>
   <h3>Plan &amp; budget</h3>
-  <div class="seg" role="group" aria-label="Status" style="width:100%">${STATUS.map(([k, n]) => `<button type="button" style="flex:1;justify-content:center" data-status="${k}" aria-pressed="${it.status === k}">${n}</button>`).join('')}</div>
+  <div class="seg" role="group" aria-label="Status" style="width:100%">${STATUS.map(([k, n]) => `<button type="button" style="flex:1;justify-content:center" data-status="${esc(k)}" aria-pressed="${it.status === k}">${esc(n)}</button>`).join('')}</div>
   <div class="fields two" style="margin-top:8px">
     <label class="f">Price<span class="unit" data-u="£"><input id="fPrice" type="number" min="0" step="1" value="${esc(it.price)}" placeholder="0"></span></label>
     <label class="f">Link<input id="fLink" type="url" value="${esc(it.link)}" placeholder="https://"></label>
@@ -213,15 +213,15 @@ function multiPanel(sel) {
   <div class="kpis"><div class="kpi"><b>${sel.length}</b><span>pieces</span></div><div class="kpi"><b>${money(total)}</b><span>priced</span></div><div class="kpi"><b>${sel.filter(i => fitIssues(i).length).length}</b><span>with issues</span></div></div>
   <h3>Align</h3><div class="row">${al.map(([k, n]) => `<button class="btn sm" type="button" data-align="${k}">${n}</button>`).join('')}</div>
   <h3>Distribute</h3><div class="row"><button class="btn sm" type="button" data-dist="x" ${sel.length < 3 ? 'disabled' : ''}>Evenly across</button><button class="btn sm" type="button" data-dist="y" ${sel.length < 3 ? 'disabled' : ''}>Evenly down</button></div>
-  <h3>Set status</h3><div class="seg" style="width:100%">${STATUS.map(([k, n]) => `<button type="button" style="flex:1;justify-content:center" data-status="${k}">${n}</button>`).join('')}</div>
+  <h3>Set status</h3><div class="seg" style="width:100%">${STATUS.map(([k, n]) => `<button type="button" style="flex:1;justify-content:center" data-status="${esc(k)}">${esc(n)}</button>`).join('')}</div>
   <h3>Actions</h3><div class="row"><button class="btn sm" type="button" data-act="rotR">Rotate 90°</button><button class="btn sm" type="button" data-act="dup">Duplicate</button><button class="btn sm" type="button" data-act="lock">Lock all</button><button class="btn sm danger" type="button" data-act="del">Remove</button></div>
-  <ul class="issues" style="margin-top:14px">${sel.map(i => `<li class="${fitIssues(i).length ? '' : 'ok'}"><button type="button" data-pick="${i.id}">${esc(itemName(i))}</button></li>`).join('')}</ul>`;
+  <ul class="issues" style="margin-top:14px">${sel.map(i => `<li class="${fitIssues(i).length ? '' : 'ok'}"><button type="button" data-pick="${esc(i.id)}">${esc(itemName(i))}</button></li>`).join('')}</ul>`;
 }
 
 function notePanel(n) {
   const idx = layout().notes.filter(x => x.f === n.f).indexOf(n) + 1;
   return `<h3>Pinned note ${idx}</h3>
-  <div class="seg" role="group" aria-label="Kind" style="width:100%;flex-wrap:wrap">${NOTE_KINDS.map(([k, t]) => `<button type="button" style="flex:1 1 auto;justify-content:center;padding:0 6px" data-kind="${k}" aria-pressed="${n.kind === k}">${t}</button>`).join('')}</div>
+  <div class="seg" role="group" aria-label="Kind" style="width:100%;flex-wrap:wrap">${NOTE_KINDS.map(([k, t]) => `<button type="button" style="flex:1 1 auto;justify-content:center;padding:0 6px" data-kind="${esc(k)}" aria-pressed="${n.kind === k}">${esc(t)}</button>`).join('')}</div>
   <label class="f full" style="margin-top:10px">Note<textarea id="noteText" rows="8" placeholder="What needs checking here?">${esc(n.text)}</textarea></label>
   <div class="row" style="margin-top:10px"><button class="btn sm danger" type="button" data-act="delNote">Delete note</button></div>
   <p class="hint">Drag the pin on the plan to move it.</p>`;
@@ -241,8 +241,8 @@ function floorPanel() {
   return `<h3>${esc(F.name)} floor</h3>
   <div class="kpis"><div class="kpi"><b>${items.length}</b><span>pieces</span></div><div class="kpi"><b style="color:${iss.length ? 'var(--bad)' : 'var(--ok)'}">${iss.length}</b><span>fit issues</span></div><div class="kpi"><b>${money(spend)}</b><span>to spend</span></div></div>
   <h3>Rooms</h3><div class="rooms">${rooms.map(l => `<div class="room"><span>${esc(l.n)}</span><span>${esc(l.dims || '')}</span></div>`).join('')}<div class="room"><span>Ceiling height</span><span>${(F.ceil / 100).toFixed(2)} m${S.view.floor === 1 ? ' (on plan)' : ' (est.)'}</span></div></div>
-  ${iss.length ? `<h3>Fit issues</h3><ul class="issues">${iss.map(x => `<li><button type="button" data-pick="${x.it.id}"><b>${esc(itemName(x.it))}</b> – ${esc(x.iss.map(i => i.t).join('; '))}</button></li>`).join('')}</ul>` : ''}
-  <h3>Pinned notes</h3>${notes.length ? `<div class="notes-list">${notes.map((n, i) => `<button type="button" class="notecard" data-note-pick="${n.id}"><i class="kind-${n.kind}">${i + 1}</i><span>${esc(n.text || 'Empty note')}</span></button>`).join('')}</div>` : '<p class="intro">None on this floor. Use the pin tool (N) to add one.</p>'}
+  ${iss.length ? `<h3>Fit issues</h3><ul class="issues">${iss.map(x => `<li><button type="button" data-pick="${esc(x.it.id)}"><b>${esc(itemName(x.it))}</b> – ${esc(x.iss.map(i => i.t).join('; '))}</button></li>`).join('')}</ul>` : ''}
+  <h3>Pinned notes</h3>${notes.length ? `<div class="notes-list">${notes.map((n, i) => `<button type="button" class="notecard" data-note-pick="${esc(n.id)}"><i class="kind-${esc(n.kind)}">${i + 1}</i><span>${esc(n.text || 'Empty note')}</span></button>`).join('')}</div>` : '<p class="intro">None on this floor. Use the pin tool (N) to add one.</p>'}
   <h3>About this plan</h3>
   <p class="intro">Redrawn floor by floor from the letting agent's drawing, which is marked “not to scale”. The drawing is consistent at about 1.6 cm per pixel across every printed room size, so pieces line up well, but check doors, stairs, radiators and joinery in person before you buy. Turn on <b>Original</b> to compare against the agent's drawing.</p>`;
 }
@@ -334,11 +334,11 @@ function distributeSel(axis) {
 /* ---------- layouts menu ---------- */
 function renderLayoutMenu() {
   const m = $('layoutMenu');
-  m.innerHTML = `<div class="mh">Layouts</div>` + S.project.layouts.map(l => `<button class="mi${l.id === S.project.active ? ' cur' : ''}" type="button" data-layout="${l.id}" role="menuitem">${esc(l.name)}<small>${l.items.length} pieces</small></button>`).join('') +
+  m.innerHTML = `<div class="mh">Layouts</div>` + S.project.layouts.map(l => `<button class="mi${l.id === S.project.active ? ' cur' : ''}" type="button" data-layout="${esc(l.id)}" role="menuitem">${esc(l.name)}<small>${l.items.length} pieces</small></button>`).join('') +
     `<hr><button class="mi" type="button" data-lact="dup" role="menuitem">Duplicate this layout</button>
     <button class="mi" type="button" data-lact="new" role="menuitem">New empty layout</button>
     <button class="mi" type="button" data-lact="rename" role="menuitem">Rename this layout…</button>
-    <div class="mh">Compare</div>` + S.project.layouts.filter(l => l.id !== S.project.active).map(l => `<button class="mi${S.view.compare === l.id ? ' cur' : ''}" type="button" data-compare="${l.id}" role="menuitem">Show “${esc(l.name)}” as outlines</button>`).join('') +
+    <div class="mh">Compare</div>` + S.project.layouts.filter(l => l.id !== S.project.active).map(l => `<button class="mi${S.view.compare === l.id ? ' cur' : ''}" type="button" data-compare="${esc(l.id)}" role="menuitem">Show “${esc(l.name)}” as outlines</button>`).join('') +
     (S.view.compare ? '<button class="mi" type="button" data-compare="" role="menuitem">Hide comparison</button>' : '') +
     (S.project.layouts.length < 2 ? '<p class="hint" style="padding:0 10px 6px">Duplicate the layout to try an alternative, then compare the two.</p>' : '') +
     (S.project.layouts.length > 1 ? `<hr><button class="mi" type="button" data-lact="del" role="menuitem" style="color:var(--bad)">Delete this layout…</button>` : '');
@@ -375,6 +375,13 @@ function closeModal(v) { $('modal').hidden = true; $('scrim').hidden = true; con
 function confirmDialog(title, text, ok = 'OK') {
   return new Promise(res => { openModal(title, `<p class="intro">${esc(text)}</p><div class="mfoot"><button class="btn" type="button" data-m="0">Cancel</button><button class="btn primary" type="button" data-m="1" autofocus>${esc(ok)}</button></div>`, 'narrow'); modalDone = v => res(!!v); });
 }
+/* Several explicit choices. Resolves with the chosen key; Cancel, Escape, ✕ and a scrim click resolve null. */
+function choiceDialog(title, text, choices) {
+  return new Promise(res => {
+    openModal(title, `<p class="intro">${esc(text)}</p><div class="mfoot"><button class="btn" type="button" data-m="0">Cancel</button>${choices.map(([k, label, primary]) => `<button class="btn${primary ? ' primary' : ''}" type="button" data-choice="${esc(k)}">${esc(label)}</button>`).join('')}</div>`, 'narrow');
+    modalDone = v => res(v && typeof v === 'object' ? v.choice : null);
+  });
+}
 function promptDialog(title, label, value = '') {
   return new Promise(res => {
     openModal(title, `<form id="pform"><label class="f full">${esc(label)}<input id="pval" value="${esc(value)}" autofocus></label><div class="mfoot"><button class="btn" type="button" data-m="0">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>`, 'narrow');
@@ -384,15 +391,18 @@ function promptDialog(title, label, value = '') {
 }
 function bindModal() {
   $('modalClose').onclick = () => closeModal(); $('scrim').onclick = () => closeModal();
-  $('modal').addEventListener('click', e => { const b = e.target.closest('[data-m]'); if (b) closeModal(b.dataset.m === '1'); });
+  $('modal').addEventListener('click', e => {
+    const c = e.target.closest('[data-choice]'); if (c) { closeModal({ choice: c.dataset.choice }); return; }
+    const b = e.target.closest('[data-m]'); if (b) closeModal(b.dataset.m === '1');
+  });
 }
 
 function customDialog() {
   const shapes = [...new Set(CATALOGUE_ROWS.map(r => r[3]))].sort();
   openModal('Make a custom piece', `<form id="cform"><div class="fields two">
     <label class="f full">Name<input id="cName" required placeholder="e.g. Grandma's chest" autofocus></label>
-    <label class="f">Drawn as<select id="cShape">${shapes.map(s => `<option${s === 'cabinet' ? ' selected' : ''}>${s}</option>`).join('')}</select></label>
-    <label class="f">Group<select id="cCat">${CATEGORIES.map(([k, n]) => `<option value="${k}">${n}</option>`).join('')}</select></label>
+    <label class="f">Drawn as<select id="cShape">${shapes.map(s => `<option${s === 'cabinet' ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select></label>
+    <label class="f">Group<select id="cCat">${CATEGORIES.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join('')}</select></label>
     <label class="f">Width (cm)<input id="cW" type="number" min="5" max="1000" value="100" required></label>
     <label class="f">Depth (cm)<input id="cD" type="number" min="5" max="1000" value="50" required></label>
     <label class="f">Height (cm)<input id="cH" type="number" min="1" max="400" value="75" required></label>
@@ -424,11 +434,11 @@ function listDialog() {
     const its = items.filter(i => i.f === f); if (!its.length) return '';
     return `<tr class="grp"><td colspan="6">${esc(F.name)} floor · ${its.length} pieces</td></tr>` + its.map(i => {
       const room = roomAt(f, i.x, i.y), iss = fitIssues(i);
-      return `<tr><td><b>${esc(itemName(i))}</b><div class="cmeta">${esc(room ? room.n : '')}${iss.length ? ' · <span style="color:var(--bad)">' + esc(iss[0].t) + '</span>' : ''}</div></td><td class="num">${i.w} × ${i.d}</td>
-      <td><select data-lst="${i.id}">${STATUS.map(([k, n]) => `<option value="${k}"${i.status === k ? ' selected' : ''}>${n}</option>`).join('')}</select></td>
-      <td><input class="price" data-lpr="${i.id}" type="number" min="0" value="${esc(i.price)}" placeholder="£"></td>
+      return `<tr><td><b>${esc(itemName(i))}</b><div class="cmeta">${esc(room ? room.n : '')}${iss.length ? ' · <span style="color:var(--bad)">' + esc(iss[0].t) + '</span>' : ''}</div></td><td class="num">${Number(i.w)} × ${Number(i.d)}</td>
+      <td><select data-lst="${esc(i.id)}">${STATUS.map(([k, n]) => `<option value="${esc(k)}"${i.status === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></td>
+      <td><input class="price" data-lpr="${esc(i.id)}" type="number" min="0" value="${esc(i.price)}" placeholder="£"></td>
       <td>${/^https:\/\//.test(i.link || '') ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">Link</a>` : ''}</td>
-      <td><button class="btn sm ghost" type="button" data-goto="${i.id}">Show</button></td></tr>`;
+      <td><button class="btn sm ghost" type="button" data-goto="${esc(i.id)}">Show</button></td></tr>`;
     }).join('');
   }).join('');
   const unplaced = [...DEFS.values()].filter(d => d.own && d.qty - placedCount(d.id) > 0);
@@ -438,7 +448,7 @@ function listDialog() {
     <div class="kpi"><b>${money(total('consider'))}</b><span>considering</span></div>
     <div class="kpi"><b>${unplaced.reduce((a, d) => a + d.qty - placedCount(d.id), 0)}</b><span>owned, not placed</span></div></div>
     <div style="overflow-x:auto"><table class="list"><thead><tr><th>Piece</th><th class="num">Size cm</th><th>Status</th><th>Price</th><th>Link</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="empty">No pieces yet.</td></tr>'}</tbody></table></div>
-    ${unplaced.length ? `<h3 style="font-size:13px;margin:20px 0 6px">Owned but not placed</h3><table class="list"><tbody>${unplaced.map(d => `<tr><td><b>${esc(d.name)}</b><div class="cmeta">${esc(d.hint || '')}</div></td><td class="num">${d.w} × ${d.d}</td><td class="num">${d.qty - placedCount(d.id)} of ${d.qty}</td><td><button class="btn sm" type="button" data-addref="${d.id}">Place</button></td></tr>`).join('')}</tbody></table>` : ''}
+    ${unplaced.length ? `<h3 style="font-size:13px;margin:20px 0 6px">Owned but not placed</h3><table class="list"><tbody>${unplaced.map(d => `<tr><td><b>${esc(d.name)}</b><div class="cmeta">${esc(d.hint || '')}</div></td><td class="num">${Number(d.w)} × ${Number(d.d)}</td><td class="num">${Number(d.qty - placedCount(d.id))} of ${Number(d.qty)}</td><td><button class="btn sm" type="button" data-addref="${esc(d.id)}">Place</button></td></tr>`).join('')}</tbody></table>` : ''}
     <div class="mfoot"><button class="btn" type="button" id="csvBtn">Download CSV</button></div>`, 'wide');
   const body = $('modalBody');
   body.onchange = e => {

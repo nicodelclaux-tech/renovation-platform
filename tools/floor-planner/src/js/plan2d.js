@@ -64,7 +64,7 @@ function floorMarkup(F, opts = {}) {
 function itemMarkup(it, o = {}) {
   const D = def(it.ref);
   const body = iconMarkup(D.shape, it.w, it.d, it.color || D.color, D.extra);
-  return `<g class="item${o.cls || ''}" data-id="${it.id}" transform="translate(${round1(it.x)} ${round1(it.y)}) rotate(${round1(it.rot)})">` +
+  return `<g class="item${esc(o.cls || '')}" data-id="${esc(it.id)}" transform="translate(${Number(round1(it.x))} ${Number(round1(it.y))}) rotate(${Number(round1(it.rot))})">` +
     `<rect class="hit" x="${-it.w / 2}" y="${-it.d / 2}" width="${it.w}" height="${it.d}" fill="transparent"/>${body}` +
     (o.cls && o.cls.includes('bad') ? `<rect class="badframe" x="${-it.w / 2 - 1}" y="${-it.d / 2 - 1}" width="${it.w + 2}" height="${it.d + 2}" fill="none" vector-effect="non-scaling-stroke"/>` : '') + '</g>';
 }
@@ -125,7 +125,7 @@ function renderItems() {
   // ghost layout for comparison
   const cmp = S.view.compare && S.project.layouts.find(l => l.id === S.view.compare);
   $('lyGhost').innerHTML = cmp ? cmp.items.filter(i => i.f === S.view.floor).map(it =>
-    `<g transform="translate(${it.x} ${it.y}) rotate(${it.rot})"><rect x="${-it.w / 2}" y="${-it.d / 2}" width="${it.w}" height="${it.d}" class="ghost" vector-effect="non-scaling-stroke"/></g>`).join('') : '';
+    `<g transform="translate(${Number(it.x)} ${Number(it.y)}) rotate(${Number(it.rot)})"><rect x="${-it.w / 2}" y="${-it.d / 2}" width="${Number(it.w)}" height="${Number(it.d)}" class="ghost" vector-effect="non-scaling-stroke"/></g>`).join('') : '';
   updateWarnings(items);
 }
 
@@ -135,16 +135,17 @@ function renderClearances() {
   for (const it of floorItems()) {
     const c = clearanceCheck(it); if (!c) continue;
     const show = S.sel.has(it.id) || !c.ok; if (!show) continue;
-    s += `<g transform="translate(${it.x} ${it.y}) rotate(${it.rot})"><rect x="${-it.w / 2}" y="${it.d / 2}" width="${it.w}" height="${c.need}" fill="url(#${c.ok ? 'hatchClear' : 'hatchBad'})" stroke="${c.ok ? '#3c8dbc' : '#e5484d'}" stroke-dasharray="4 3" stroke-width="1" vector-effect="non-scaling-stroke"/></g>`;
+    s += `<g transform="translate(${Number(it.x)} ${Number(it.y)}) rotate(${Number(it.rot)})"><rect x="${-it.w / 2}" y="${it.d / 2}" width="${it.w}" height="${c.need}" fill="url(#${c.ok ? 'hatchClear' : 'hatchBad'})" stroke="${c.ok ? '#3c8dbc' : '#e5484d'}" stroke-dasharray="4 3" stroke-width="1" vector-effect="non-scaling-stroke"/></g>`;
   }
   $('lyClear').innerHTML = s;
 }
 
 function dimLine(x1, y1, x2, y2, label, cls = '') {
+  x1 = Number(x1); y1 = Number(y1); x2 = Number(x2); y2 = Number(y2);
   const k = 1 / cam.s, mx = (x1 + x2) / 2, my = (y1 + y2) / 2, ang = Math.atan2(y2 - y1, x2 - x1);
   const nx = -Math.sin(ang) * 5 * k, ny = Math.cos(ang) * 5 * k;
   const tw = (label.length * 6.4 + 10) * k, th = 16 * k;
-  return `<g class="dim ${cls}"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" vector-effect="non-scaling-stroke"/>` +
+  return `<g class="dim ${esc(cls)}"><line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" vector-effect="non-scaling-stroke"/>` +
     `<line x1="${x1 - nx}" y1="${y1 - ny}" x2="${x1 + nx}" y2="${y1 + ny}" vector-effect="non-scaling-stroke"/><line x1="${x2 - nx}" y1="${y2 - ny}" x2="${x2 + nx}" y2="${y2 + ny}" vector-effect="non-scaling-stroke"/>` +
     `<rect x="${mx - tw / 2}" y="${my - th / 2}" width="${tw}" height="${th}" rx="${4 * k}"/><text x="${mx}" y="${my + 4 * k}" style="font-size:${11 * k}px">${esc(label)}</text></g>`;
 }
@@ -166,14 +167,14 @@ function renderDynamic() {
     const name = itemName(it), max = Math.max(it.w, it.d) * cam.s / 6.2;
     const t = name.length > max ? name.slice(0, Math.max(3, max - 1)) + '…' : name;
     const c = it.color || def(it.ref).color, light = luma(c) > 0.55;
-    lab += `<text class="il" x="${it.x}" y="${it.y + 3 * k}" style="font-size:${10.5 * k}px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)'};stroke-width:${2.4 * k}px">${esc(t)}</text>`;
+    lab += `<text class="il" x="${Number(it.x)}" y="${it.y + 3 * k}" style="font-size:${10.5 * k}px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)'};stroke-width:${2.4 * k}px">${esc(t)}</text>`;
   }
   $('lyLabels').innerHTML = lab;
 
   // measures + auto dimensions
   let dm = '';
   for (const m of layout().measures.filter(m => m.f === S.view.floor))
-    dm += `<g data-measure="${m.id}" class="measure${S.selMeasure === m.id ? ' on' : ''}">${dimLine(m.x1, m.y1, m.x2, m.y2, fmtM(Math.hypot(m.x2 - m.x1, m.y2 - m.y1)), 'user')}<line class="mhit" x1="${m.x1}" y1="${m.y1}" x2="${m.x2}" y2="${m.y2}" stroke-width="${14 * k}"/></g>`;
+    dm += `<g data-measure="${esc(m.id)}" class="measure${S.selMeasure === m.id ? ' on' : ''}">${dimLine(m.x1, m.y1, m.x2, m.y2, fmtM(Math.hypot(m.x2 - m.x1, m.y2 - m.y1)), 'user')}<line class="mhit" x1="${Number(m.x1)}" y1="${Number(m.y1)}" x2="${Number(m.x2)}" y2="${Number(m.y2)}" stroke-width="${14 * k}"/></g>`;
   if (drag && drag.kind === 'measure') dm += dimLine(drag.x1, drag.y1, drag.x2, drag.y2, fmtM(Math.hypot(drag.x2 - drag.x1, drag.y2 - drag.y1)), 'user');
   const sel = selectedItems();
   if (S.view.dims && sel.length === 1 && !isRug(sel[0])) {
@@ -186,7 +187,7 @@ function renderDynamic() {
   // notes
   const KIND = { keep: '#1f8a5b', compromise: '#c77700', unplaced: '#c8402f', note: '#2b6cb0' };
   $('lyNotes').innerHTML = layout().notes.filter(n => n.f === S.view.floor).map((n, i) =>
-    `<g class="pin${S.selNote === n.id ? ' on' : ''}" data-note="${n.id}" transform="translate(${n.x} ${n.y}) scale(${k})"><path d="M0 0C-9-11-12-15-12-21A12 12 0 1 1 12-21C12-15 9-11 0 0Z" fill="${KIND[n.kind] || KIND.note}" stroke="#fff" stroke-width="2"/><text x="0" y="-17" text-anchor="middle" fill="#fff" style="font:800 11px Manrope,system-ui,sans-serif">${i + 1}</text></g>`).join('');
+    `<g class="pin${S.selNote === n.id ? ' on' : ''}" data-note="${esc(n.id)}" transform="translate(${Number(n.x)} ${Number(n.y)}) scale(${Number(k)})"><path d="M0 0C-9-11-12-15-12-21A12 12 0 1 1 12-21C12-15 9-11 0 0Z" fill="${esc(KIND[n.kind] || KIND.note)}" stroke="#fff" stroke-width="2"/><text x="0" y="-17" text-anchor="middle" fill="#fff" style="font:800 11px Manrope,system-ui,sans-serif">${i + 1}</text></g>`).join('');
 
   renderClearances();
   renderSelectionUI();
@@ -196,7 +197,7 @@ function renderSelectionUI() {
   const k = 1 / cam.s; let s = '';
   const sel = selectedItems();
   for (const it of sel) {
-    s += `<g transform="translate(${it.x} ${it.y}) rotate(${it.rot})"><rect class="selbox" x="${-it.w / 2 - 2 * k}" y="${-it.d / 2 - 2 * k}" width="${it.w + 4 * k}" height="${it.d + 4 * k}" vector-effect="non-scaling-stroke"/>`;
+    s += `<g transform="translate(${Number(it.x)} ${Number(it.y)}) rotate(${Number(it.rot)})"><rect class="selbox" x="${-it.w / 2 - 2 * k}" y="${-it.d / 2 - 2 * k}" width="${it.w + 4 * k}" height="${it.d + 4 * k}" vector-effect="non-scaling-stroke"/>`;
     if (sel.length === 1 && !it.locked) {
       const hs = 9 * k;
       s += `<line x1="0" y1="${-it.d / 2}" x2="0" y2="${-it.d / 2 - 26 * k}" class="selbox" vector-effect="non-scaling-stroke"/><circle class="handle rot" data-h="rot" cx="0" cy="${-it.d / 2 - 26 * k}" r="${7 * k}" vector-effect="non-scaling-stroke"/>`;
