@@ -28,21 +28,24 @@ async function saveFile(name, data) {
   toast(IN_FRAME && !DOWNLOADS ? 'If nothing downloaded, open the planner in its own tab' : 'Downloaded ' + name);
 }
 
+const FOOTNOTE = 'Redrawn from the letting agent\'s plan (not to scale)';
+
 /* ---------- standalone plan SVG (always light palette) ---------- */
 function floorSVG(f, o = {}) {
-  const F = PLAN[f], b = contentBox(F), pad = 40, foot = o.titleBlock === false ? 0 : 120;
+  const F = PLAN[f], b = contentBox(F), pad = 40, foot = o.titleBlock === false ? 0 : 150, pre = o.idPrefix || '';
   const x0 = b[0] - pad, y0 = b[1] - pad, w = b[2] + pad * 2, h = b[3] + pad * 2 + foot;
   const items = layout().items.filter(i => i.f === f).sort((a, b) => (isRug(b) - isRug(a)) || (a.h - b.h));
-  const P = PAL.light;
+  const P = PAL.light, px = t => pre ? t.replace(/url\(#/g, `url(#${pre}`) : t;
   let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} ${y0} ${w} ${h}" width="${Math.round(w * (o.scale || 1))}" height="${Math.round(h * (o.scale || 1))}" font-family="Manrope, Helvetica, Arial, sans-serif">`;
-  s += `<style>${planCss(P)}</style><defs>${planDefs()}</defs>`;
-  s += floorMarkup(F, { labels: true, grid: false, labelScale: 1.7 });
-  s += items.map(it => itemMarkup(it)).join('');
+  s += `<style>${planCss(P, pre)}</style><defs>${planDefs(pre)}</defs>`;
+  s += px(floorMarkup(F, { grid: false }));
+  s += `<g class="items">${px(items.map(it => itemMarkup(it)).join(''))}</g>`;
   for (const it of items) {
     if (isRug(it) || Math.min(it.w, it.d) < 30) continue;
     const c = it.color || def(it.ref).color, light = luma(c) > 0.55, name = itemName(it), max = Math.max(it.w, it.d) / 6.5;
     s += `<text class="il" x="${Number(it.x)}" y="${Number(it.y) + 3}" style="font-size:10px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.8)' : 'rgba(0,0,0,.5)'};stroke-width:2.2px">${esc(name.length > max ? name.slice(0, max) + '…' : name)}</text>`;
   }
+  s += `<g class="roomlabels">${roomLabels(F, 1.7, P.paper)}</g>`;
   if (o.notes !== false) layout().notes.filter(n => n.f === f).forEach((n, i) => {
     const col = NOTE_COLOURS[n.kind] || NOTE_COLOURS.note;
     s += `<g transform="translate(${Number(n.x)} ${Number(n.y)})"><path d="M0 0C-9-11-12-15-12-21A12 12 0 1 1 12-21C12-15 9-11 0 0Z" fill="${esc(col)}" stroke="#fff" stroke-width="2"/><text x="0" y="-17" text-anchor="middle" fill="#fff" style="font:800 11px Manrope,Helvetica,sans-serif">${i + 1}</text></g>`;
@@ -52,12 +55,12 @@ function floorSVG(f, o = {}) {
     s += `<line x1="${Number(m.x1)}" y1="${Number(m.y1)}" x2="${Number(m.x2)}" y2="${Number(m.y2)}" stroke="#101418" stroke-width="1.5"/><rect x="${mx - 26}" y="${my - 9}" width="52" height="18" rx="4" fill="#ffd84a"/><text x="${mx}" y="${my + 4}" text-anchor="middle" style="font:800 11px Manrope,Helvetica,sans-serif" fill="#101418">${(len / 100).toFixed(2)} m</text>`;
   }
   if (foot) {
-    const ty = b[1] + b[3] + pad + 20;
-    s += `<line x1="${x0 + 20}" x2="${x0 + w - 20}" y1="${ty}" y2="${ty}" stroke="#101418" stroke-width="2"/>`;
-    s += `<text x="${x0 + 20}" y="${ty + 32}" style="font:800 22px Manrope,Helvetica,sans-serif" fill="#101418">${esc(S.project.name)} · ${esc(F.name)} floor</text>`;
-    s += `<text x="${x0 + 20}" y="${ty + 56}" style="font:500 13px Manrope,Helvetica,sans-serif" fill="#5d6670">${esc(layout().name)} · ${items.length} pieces · ${today()} · Redrawn from the agent's plan, not to scale</text>`;
-    const sx = x0 + w - 220;
-    s += `<g transform="translate(${sx} ${ty + 30})"><rect width="100" height="8" fill="#101418"/><rect x="100" width="100" height="8" fill="#fff" stroke="#101418"/><text y="26" style="font:600 11px Manrope,Helvetica,sans-serif">0</text><text x="100" y="26" text-anchor="middle" style="font:600 11px Manrope,Helvetica,sans-serif">1 m</text><text x="200" y="26" text-anchor="end" style="font:600 11px Manrope,Helvetica,sans-serif">2 m</text></g>`;
+    const ty = b[1] + b[3] + pad + 20, fx = x0 + 20, fs = 'font:500 13px Manrope,Helvetica,sans-serif';
+    s += `<line x1="${fx}" x2="${x0 + w - 20}" y1="${ty}" y2="${ty}" stroke="#101418" stroke-width="2"/>`;
+    s += `<text x="${fx}" y="${ty + 32}" style="font:800 22px Manrope,Helvetica,sans-serif" fill="#101418">${esc(S.project.name)} · ${esc(F.name)} floor</text>`;
+    s += `<text class="footnote" x="${fx}" y="${ty + 54}" style="${fs}" fill="#5d6670">${esc(layout().name)} · ${items.length} pieces · ${today()}</text>`;
+    s += `<text class="footnote" x="${fx}" y="${ty + 72}" style="${fs}" fill="#5d6670">${esc(FOOTNOTE)}</text>`;
+    s += `<g class="scalebar" transform="translate(${fx} ${ty + 92})"><rect width="100" height="8" fill="#101418"/><rect x="100" width="100" height="8" fill="#fff" stroke="#101418"/><text y="26" style="font:600 11px Manrope,Helvetica,sans-serif">0</text><text x="100" y="26" text-anchor="middle" style="font:600 11px Manrope,Helvetica,sans-serif">1 m</text><text x="200" y="26" text-anchor="end" style="font:600 11px Manrope,Helvetica,sans-serif">2 m</text></g>`;
   }
   return s + '</svg>';
 }
@@ -82,10 +85,11 @@ async function exportPNG() {
 }
 function exportSVG() { saveFile(`${baseName()}-${slug(PLAN[S.view.floor].name)}.svg`, new Blob([floorSVG(S.view.floor)], { type: 'image/svg+xml' })); }
 
-/* ---------- PDF: one A3 portrait page per floor, plus a schedule ---------- */
+/* ---------- PDF: one A3 portrait page per floor, plus continuation pages for a long schedule ---------- */
+let lastPdfPages = [];   // per page: {title, rows (piece names), notes (note numbers)}; read by the tests
 async function exportPDF() {
   toast('Building PDF…');
-  const PW = 1684, PH = 2384, pages = [];
+  const PW = 1684, PH = 2384, pages = [], log = [], yMax = PH - 110;
   const head = (g, title, sub) => {
     g.fillStyle = '#fff'; g.fillRect(0, 0, PW, PH);
     g.fillStyle = '#ffd84a'; g.fillRect(0, 0, PW, 14);
@@ -93,12 +97,38 @@ async function exportPDF() {
     g.fillStyle = '#5d6670'; g.font = '500 24px Manrope, Helvetica, Arial, sans-serif'; g.fillText(sub, 90, 162);
     g.fillStyle = '#d4d6d1'; g.fillRect(90, 190, PW - 180, 2);
     g.fillStyle = '#8a929b'; g.font = '500 18px Manrope, Helvetica, Arial, sans-serif';
-    g.fillText(`${S.project.name} · ${layout().name} · ${today()} · Redrawn from the agent's plan, not to scale; check critical sizes on site.`, 90, PH - 60);
+    g.fillText(`${S.project.name} · ${layout().name} · ${today()} · ${FOOTNOTE}; check critical sizes on site.`, 90, PH - 60);
+  };
+  /* Draws as much of the queue (pieces, then notes) as fits between y and yMax; whatever is left stays queued. */
+  const schedule = (g, q, x, y, colW, entry, first) => {
+    if (first) { g.fillStyle = '#101418'; g.font = '800 26px Manrope, Helvetica, sans-serif'; g.fillText('Schedule', x, y); y += 40; }
+    let noteHead = false;
+    while (q.length) {
+      const e = q[0];
+      if (e.it) {
+        if (y + 58 > yMax) break;
+        const it = e.it, iss = fitIssues(it);
+        g.fillStyle = it.color || def(it.ref).color; g.fillRect(x, y - 15, 16, 16); g.strokeStyle = '#101418'; g.lineWidth = 1; g.strokeRect(x, y - 15, 16, 16);
+        g.fillStyle = '#101418'; g.font = '700 19px Manrope, Helvetica, sans-serif'; g.fillText(fitText(g, itemName(it), colW - 30), x + 28, y);
+        g.fillStyle = iss.length ? '#c8402f' : '#5d6670'; g.font = '500 16px Manrope, Helvetica, sans-serif';
+        g.fillText(fitText(g, `${it.w} × ${it.d} cm · ${STATUS.find(s => s[0] === it.status)?.[1] || ''}${it.price ? ' · £' + it.price : ''}${iss.length ? ' · ' + iss[0].t : ''}`, colW - 30), x + 28, y + 24);
+        entry.rows.push(itemName(it)); y += 58; q.shift();
+      } else {
+        if (!noteHead) { if (y + 20 + 36 + 24 > yMax) break; noteHead = true; y += 20; g.fillStyle = '#101418'; g.font = '800 26px Manrope, Helvetica, sans-serif'; g.fillText('Notes', x, y); y += 36; }
+        g.font = '500 17px Manrope, Helvetica, sans-serif'; g.fillStyle = '#2c333a';
+        if (!e.lines) e.lines = wrapText(g, `${e.i}. ${e.n.text || ''}`, colW);
+        if (y + 24 > yMax) break;
+        while (e.lines.length && y + 24 <= yMax) { g.fillText(e.lines.shift(), x, y); y += 24; }
+        if (e.lines.length) break;
+        entry.notes.push(e.i); y += 10; q.shift();
+      }
+    }
   };
   for (let f = 0; f < PLAN.length; f++) {
-    const items = layout().items.filter(i => i.f === f);
+    const items = layout().items.filter(i => i.f === f), name = `${PLAN[f].name} floor`;
+    const q = items.map(it => ({ it })).concat(layout().notes.filter(n => n.f === f).map((n, i) => ({ n, i: i + 1 })));
     const c = document.createElement('canvas'); c.width = PW; c.height = PH; const g = c.getContext('2d');
-    head(g, `${PLAN[f].name} floor`, `${items.length} pieces · ${PLAN[f].labels.filter(l => l.dims).map(l => `${l.n} ${l.dims}`).join(' · ')}`);
+    head(g, name, `${items.length} pieces · ${PLAN[f].labels.filter(l => l.dims).map(l => `${l.n} ${l.dims}`).join(' · ')}`);
     const svg = floorSVG(f, { titleBlock: false });
     const vb = /viewBox="[-\d.]+ [-\d.]+ ([\d.]+) ([\d.]+)"/.exec(svg);
     const areaW = PW * 0.6, areaH = PH - 360, sc = Math.min(areaW / +vb[1], areaH / +vb[2]);
@@ -107,31 +137,19 @@ async function exportPDF() {
     g.drawImage(pc, 90 + (areaW - dw) / 2, 230 + (areaH - dh) / 2, dw, dh);
     // scale bar
     g.fillStyle = '#101418'; g.fillRect(90, PH - 130, 100 * sc, 8); g.font = '600 18px Manrope, Helvetica, sans-serif'; g.fillText('1 m', 90 + 100 * sc + 10, PH - 120);
-    // schedule
-    let y = 250; const x = 90 + areaW + 50, colW = PW - x - 90;
-    g.fillStyle = '#101418'; g.font = '800 26px Manrope, Helvetica, sans-serif'; g.fillText('Schedule', x, y); y += 40;
-    g.font = '500 19px Manrope, Helvetica, sans-serif';
-    for (const it of items) {
-      if (y > PH - 200) { g.fillText('…', x, y); break; }
-      const iss = fitIssues(it);
-      g.fillStyle = it.color || def(it.ref).color; g.fillRect(x, y - 15, 16, 16); g.strokeStyle = '#101418'; g.lineWidth = 1; g.strokeRect(x, y - 15, 16, 16);
-      g.fillStyle = '#101418'; g.font = '700 19px Manrope, Helvetica, sans-serif'; g.fillText(fitText(g, itemName(it), colW - 30), x + 28, y);
-      g.fillStyle = iss.length ? '#c8402f' : '#5d6670'; g.font = '500 16px Manrope, Helvetica, sans-serif';
-      g.fillText(fitText(g, `${it.w} × ${it.d} cm · ${STATUS.find(s => s[0] === it.status)?.[1] || ''}${it.price ? ' · £' + it.price : ''}${iss.length ? ' · ' + iss[0].t : ''}`, colW - 30), x + 28, y + 24);
-      y += 58;
+    let entry = { title: name, rows: [], notes: [] };
+    schedule(g, q, 90 + areaW + 50, 250, PW - (90 + areaW + 50) - 90, entry, true);
+    pages.push(c); log.push(entry);
+    // what did not fit goes on continuation pages, full width
+    while (q.length) {
+      const c2 = document.createElement('canvas'); c2.width = PW; c2.height = PH; const g2 = c2.getContext('2d');
+      head(g2, `${name} (continued)`, 'Furniture schedule and notes');
+      entry = { title: `${name} (continued)`, rows: [], notes: [] };
+      schedule(g2, q, 90, 250, PW - 180, entry, false);
+      pages.push(c2); log.push(entry);
     }
-    const notes = layout().notes.filter(n => n.f === f);
-    if (notes.length && y < PH - 300) {
-      y += 20; g.fillStyle = '#101418'; g.font = '800 26px Manrope, Helvetica, sans-serif'; g.fillText('Notes', x, y); y += 36;
-      notes.forEach((n, i) => {
-        g.font = '500 17px Manrope, Helvetica, sans-serif'; g.fillStyle = '#2c333a';
-        const lines = wrapText(g, `${i + 1}. ${n.text || ''}`, colW);
-        for (const l of lines) { if (y > PH - 120) return; g.fillText(l, x, y); y += 24; }
-        y += 10;
-      });
-    }
-    pages.push(c);
   }
+  lastPdfPages = log;
   const jpgs = [];
   for (const c of pages) jpgs.push(new Uint8Array(await (await canvasBlob(c, 'image/jpeg', 0.9)).arrayBuffer()));
   saveFile(`${baseName()}.pdf`, new Blob([makePDF(jpgs, PW, PH)], { type: 'application/pdf' }));
@@ -285,10 +303,10 @@ async function importFile(file) {
 }
 
 /* ---------- print (standalone file only) ---------- */
-function printPlans() {
-  $('printSheet').innerHTML = PLAN.map((F, f) => `<section><h1>${esc(S.project.name)} · ${esc(F.name)} floor</h1><p>${esc(layout().name)} · ${today()}</p>${floorSVG(f, { titleBlock: false }).replace(/<style>[\s\S]*?<\/style>/, m => m.replace(/(^|})\./g, '$1.printsheet .'))}</section>`).join('');
-  window.print();
+function printSheetHtml() {
+  return PLAN.map((F, f) => `<section><h1>${esc(S.project.name)} · ${esc(F.name)} floor</h1><p>${esc(layout().name)} · ${today()}</p>${floorSVG(f, { titleBlock: false, idPrefix: `pr${f}-` }).replace(/<style>[\s\S]*?<\/style>/, m => m.replace(/(^|})\./g, '$1.printsheet .'))}</section>`).join('');
 }
+function printPlans() { $('printSheet').innerHTML = printSheetHtml(); window.print(); }
 
 function exportDialog() {
   const card = (id, t, s, tag) => `<button class="excard" type="button" data-ex="${id}">${tag ? `<em>${tag}</em>` : ''}<b>${t}</b><span>${s}</span></button>`;
