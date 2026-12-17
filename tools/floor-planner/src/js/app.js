@@ -24,7 +24,7 @@ function boot() {
   addEventListener('pagehide', flushSave);
   document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSave(); });
   // theme follows the viewer's setting
-  const retheme = () => { baseKey = ''; renderPlan(); applyTheme3d(); MATS.clear(); if (V3.ready) mark3d(true); };
+  const retheme = () => { baseKey = ''; renderPlan(); applyTheme3d(); clearMats(); if (V3.ready) mark3d(true); };
   new MutationObserver(retheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   matchMedia('(prefers-color-scheme: dark)').addEventListener('change', retheme);
   if (document.fonts) document.fonts.ready.then(() => { baseKey = ''; textMemo.clear(); renderPlan(); });

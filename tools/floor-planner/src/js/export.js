@@ -184,16 +184,31 @@ function exportCSV() {
 function exportJSON() { saveFile(`${slug(S.project.name)}-project-${today()}.json`, new Blob([JSON.stringify(S.project, null, 1)], { type: 'application/json' })); }
 
 /* ---------- 3D ---------- */
-async function export3dPNG() {
-  if (!V3.ready || !V3.visible) { setMode('split'); await new Promise(r => setTimeout(r, 300)); }
-  V3.renderer.render(V3.scene, V3.camera);
-  saveFile(`${baseName()}-3d.png`, await canvasBlob(V3.renderer.domElement));
+/* What the 3D view shows (its scope and floor), rendered offscreen at a fixed size and framed to fit.
+ * The app's mode, camera and canvas are left as they were. */
+async function export3dPNG(w = 1920, h = 1080) {
+  init3d(); sync3d();
+  await Promise.all(rugsReady(V3.furniture));
+  const r = V3.renderer, cam = V3.camera.clone();
+  cam.aspect = w / h;
+  // keep the user's orbit angle when there is one; otherwise the default view
+  fitCamera(cam, shownBox(), V3.framed && !V3.walk ? V3.camera.position.clone().sub(V3.controls.target) : undefined);
+  const size = r.getSize(new THREE.Vector2()), pr = r.getPixelRatio(), sel = V3.selBox;
+  if (sel) sel.visible = false;
+  r.setPixelRatio(1); r.setSize(w, h, false); r.render(V3.scene, cam);
+  const blob = canvasBlob(r.domElement); // the bitmap is copied now, before the size is restored
+  r.setPixelRatio(pr); r.setSize(size.x, size.y, false);
+  if (sel) sel.visible = true;
+  V3.needRender = true;
+  saveFile(`${baseName()}-3d.png`, await blob);
 }
+const rugsReady = g => { const out = []; g.traverse(o => { for (const m of [].concat(o.material || [])) if (m.userData.ready) out.push(m.userData.ready); }); return out; };
+/* Every floor at its real level with full-height walls, whatever the 3D view shows. */
 async function exportGLB() {
-  if (!V3.ready) { setMode('split'); await new Promise(r => setTimeout(r, 300)); }
-  if (V3.dirtyBuild) buildBuilding(); if (V3.dirtyFurn) buildFurniture();
-  const root = new THREE.Group(); root.add(V3.building.clone(), V3.furniture.clone());
-  new THREE.GLTFExporter().parse(root, buf => saveFile(`${baseName()}-${V3.scope === 'house' ? 'house' : slug(PLAN[S.view.floor].name)}.glb`, new Blob([buf], { type: 'model/gltf-binary' })), err => toast('3D export failed: ' + (err && err.message || err)), { binary: true });
+  const root = exportScene();
+  await Promise.all(rugsReady(root));
+  const done = () => disposeExport(root);
+  new THREE.GLTFExporter().parse(root, buf => { done(); saveFile(`${baseName()}-house.glb`, new Blob([buf], { type: 'model/gltf-binary' })); }, err => { done(); toast('3D export failed: ' + (err && err.message || err)); }, { binary: true });
 }
 
 /* Store-only ZIP (used when a host refuses .glb). */
@@ -286,8 +301,8 @@ function exportDialog() {
       ${IN_FRAME ? '' : card('print', 'Print', 'Every floor on its own page, from the browser print dialog.')}
     </div>
     <div class="exsec">3D</div><div class="exgrid">
-      ${card('glb', '3D model (GLB)', 'Walls, joinery and furniture for Blender, SketchUp, or AR viewers.')}
-      ${card('shot', '3D snapshot', 'PNG of the current 3D camera view.')}
+      ${card('glb', '3D model (GLB)', 'Every floor with full-height walls, joinery and furniture, for Blender, SketchUp or AR viewers.')}
+      ${card('shot', '3D snapshot', '1920 × 1080 PNG of what the 3D view shows, framed to fit.')}
     </div>
     <div class="exsec">Data</div><div class="exgrid">
       ${card('csv', 'Furniture list (CSV)', 'Every piece with room, size, status, price and fit issues, for a spreadsheet.')}

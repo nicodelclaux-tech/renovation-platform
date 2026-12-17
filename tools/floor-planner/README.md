@@ -18,7 +18,9 @@ three.js included, is inside the file. Work is saved in the browser.
   - Live distances, a measure tool and pinned notes.
 - **Library.** About 90 generic pieces in 12 categories, plus *My furniture*
   (the 27 owned items, with how many are left to place) and custom pieces.
-- **3D.** One floor or the whole house, with:
+- **3D.** This floor, or every floor up to this one stacked like a dollhouse, with:
+  - colours that match the swatches and the plan;
+  - a camera that frames what is shown, whatever the pane's shape;
   - cutaway walls;
   - an "exploded" spread between floors;
   - wall colour;
@@ -35,7 +37,7 @@ three.js included, is inside the file. Work is saved in the browser.
   Split, the command palette and, on phones, layouts, the list and help) is in
   the **⋯ More** menu. Touch targets are at least 44 px.
 - **Export.** PNG, SVG, PDF (A3, with schedule and notes), CSV, JSON project,
-  3D snapshot, GLB model, print, and a share code that can be pasted into
+  3D snapshot (1920 × 1080), GLB model of every floor with full-height walls, print, and a share code that can be pasted into
   another copy.
 
 ## Building

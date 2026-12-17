@@ -98,13 +98,13 @@ function setFloor(i) {
   if (cams[i]) { cam = { ...cams[i] }; applyCam(); } else fitView();
   if (V3.ready) { mark3d(true); if (V3.walk) setWalk(false); }
   renderAll();
-  if (V3.ready && V3.visible && V3.scope === 'floor') setTimeout(frame3d, 0);
+  autoFrame3d();
   $('wallColor').value = (S.project.settings.walls || {})[PLAN[i].id] || '#efebe4';
 }
 /* After undo/redo replaced the project: settings outside the plan (wall colours) may differ. */
 function afterHistory() {
   $('wallColor').value = (S.project.settings.walls || {})[PLAN[S.view.floor].id] || '#efebe4';
-  MATS.clear();
+  clearMats();
   if (V3.ready) mark3d(true);
 }
 function setMode(m) {
@@ -836,9 +836,9 @@ function bindUI() {
   // 3D toolbar
   for (const b of document.querySelectorAll('[data-scope]')) b.onclick = () => {
     V3.scope = b.dataset.scope; for (const x of document.querySelectorAll('[data-scope]')) x.setAttribute('aria-pressed', String(x === b));
-    $('explodeCtl').hidden = V3.scope !== 'house'; mark3d(true); buildBuilding(); buildFurniture(); frame3d();
+    $('explodeCtl').hidden = V3.scope !== 'house'; mark3d(true); autoFrame3d();
   };
-  $('explode').oninput = e => { V3.explode = +e.target.value; mark3d(true); };
+  $('explode').oninput = e => { V3.explode = +e.target.value; mark3d(true); autoFrame3d(); };
   $('cutawayBtn').onclick = () => { V3.cutaway = !V3.cutaway; $('cutawayBtn').setAttribute('aria-pressed', String(V3.cutaway)); mark3d(true); };
   $('walkBtn').onclick = () => setWalk(!V3.walk);
   $('frameBtn').onclick = () => { if (V3.walk) setWalk(false); frame3d(); };
@@ -849,7 +849,7 @@ function bindUI() {
   const wallBegin = () => { blurInspector(); if (!owns(wallTok)) wallTok = begin(); };
   const wallCommit = () => { if (owns(wallTok)) commit('Wall colour'); wallTok = null; };
   wall.addEventListener('pointerdown', wallBegin); wall.addEventListener('focus', wallBegin);
-  wall.oninput = e => { wallBegin(); S.project.settings.walls[PLAN[S.view.floor].id] = e.target.value; MATS.clear(); mark3d(true); };
+  wall.oninput = e => { wallBegin(); S.project.settings.walls[PLAN[S.view.floor].id] = e.target.value; clearMats(); mark3d(true); };
   wall.onchange = wallCommit; wall.addEventListener('blur', wallCommit);
 
   bindInspector(); bindLayoutMenu(); bindModal(); bindKeys();
