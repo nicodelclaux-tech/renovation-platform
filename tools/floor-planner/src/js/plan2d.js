@@ -449,7 +449,7 @@ function onUp(e) {
     else renderDynamic();
     return;
   }
-  if (k === 'move') { drag.guides = null; if (drag.moved) commit('Move'); else H.pending = null; }
+  if (k === 'move') { drag.guides = null; if (drag.moved) { commit('Move'); lastTap = null; } else H.pending = null; }
   if (k === 'rotate') commit('Rotate');
   if (k === 'resize') commit('Resize');
   if (k === 'note') {

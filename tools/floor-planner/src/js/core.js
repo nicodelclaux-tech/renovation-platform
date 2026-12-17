@@ -277,7 +277,7 @@ function commit(label) {
   H.pending = null;
   updateHistoryButtons();
 }
-function change(label, fn) { begin(); fn(); commit(label); renderAll(); }
+function change(label, fn) { begin(); fn(); dropEmptyNote(); commit(label); renderAll(); }
 function restoreFrom(e, other) {
   other.push({ s: snapshot(), label: e.label }); S.project = JSON.parse(e.s); pruneSel(); save();
   afterHistory(); renderAll();
@@ -396,9 +396,14 @@ function fitIssues(it, items = floorItems(it.f)) {
   if (out > total * 0.05) issues.push({ k: 'out', t: 'Partly outside the floor' });
   if (solid(it)) {
     const hits = items.filter(o => o !== it && o.id !== it.id && solid(o) && obbOverlap(it, o));
-    if (hits.length) { const names = hits.map(itemName); issues.push({ k: 'overlap', t: 'Overlaps ' + names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3} more` : '') }); }
+    if (hits.length) { const names = hits.map(itemName); issues.push({ k: 'overlap', t: 'Overlaps ' + names.join(', '), names }); }
   }
   return issues;
+}
+
+/* Display text of an issue: overlap lists show three names plus "+N more" (exports keep i.t in full). */
+function issueText(i) {
+  return i.k === 'overlap' && i.names ? 'Overlaps ' + i.names.slice(0, 3).join(', ') + (i.names.length > 3 ? ` +${i.names.length - 3} more` : '') : i.t;
 }
 
 /* Distance (cm) from a point along a direction to the first wall, fixture or solid piece. */

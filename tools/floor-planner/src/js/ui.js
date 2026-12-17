@@ -22,7 +22,7 @@ function dropEmptyNote() {
   const strip = s => { const p = JSON.parse(s); for (const L of p.layouts) L.notes = L.notes.filter(x => x.id !== id); return JSON.stringify(p); };
   if (H.pending != null) H.pending = strip(H.pending);
   const top = H.undo[H.undo.length - 1];
-  if (top && top.label === 'Add note' && top.s === snapshot()) H.undo.pop();
+  if (top && top.label === 'Add note' && top.s === (H.pending != null ? H.pending : snapshot())) H.undo.pop();
   save();
 }
 function renderAll() {
@@ -215,7 +215,7 @@ function syncInspectorLive() {
 function issueList(it) {
   const iss = fitIssues(it);
   const cl = clearanceCheck(it);
-  const lis = iss.map(i => `<li>${esc(i.t)}</li>`);
+  const lis = iss.map(i => `<li>${esc(issueText(i))}</li>`);
   if (cl) lis.push(cl.ok ? `<li class="ok">${cl.need} cm clear in front</li>` : `<li class="warnc">Only ${Math.round(cl.have)} cm clear in front – aim for ${cl.need} cm</li>`);
   if (!iss.length) lis.unshift('<li class="ok">Fits between walls and fixed joinery</li>');
   return `<ul class="issues">${lis.join('')}</ul>`;
@@ -306,7 +306,7 @@ function floorPanel() {
   return `<h3>${esc(F.name)} floor</h3>
   <div class="kpis"><div class="kpi"><b>${items.length}</b><span>pieces</span></div><div class="kpi"><b style="color:${iss.length ? 'var(--bad)' : 'var(--ok)'}">${iss.length}</b><span>fit issues</span></div><div class="kpi"><b>${money(spend)}</b><span>to spend</span></div></div>
   <h3>Rooms</h3><div class="rooms">${rooms.map(l => `<div class="room"><span>${esc(l.n)}</span><span>${esc(l.dims || '')}</span></div>`).join('')}<div class="room"><span>Ceiling height</span><span>${(F.ceil / 100).toFixed(2)} m${S.view.floor === 1 ? ' (on plan)' : ' (est.)'}</span></div></div>
-  ${iss.length ? `<h3>Fit issues</h3><ul class="issues">${iss.map(x => `<li><button type="button" data-pick="${esc(x.it.id)}"><b>${esc(itemName(x.it))}</b> – ${esc(x.iss.map(i => i.t).join('; '))}</button></li>`).join('')}</ul>` : ''}
+  ${iss.length ? `<h3>Fit issues</h3><ul class="issues">${iss.map(x => `<li><button type="button" data-pick="${esc(x.it.id)}"><b>${esc(itemName(x.it))}</b> – ${esc(x.iss.map(issueText).join('; '))}</button></li>`).join('')}</ul>` : ''}
   <h3>Pinned notes</h3>${notes.length ? `<div class="notes-list">${notes.map((n, i) => `<button type="button" class="notecard" data-note-pick="${esc(n.id)}"><i class="kind-${esc(n.kind)}">${i + 1}</i><span>${esc(n.text || 'Empty note')}</span></button>`).join('')}</div>` : '<p class="intro">None on this floor. Use the pin tool (N) to add one.</p>'}
   <h3>About this plan</h3>
   <p class="intro">Redrawn floor by floor from the letting agent's drawing, which is marked “not to scale”. The drawing is consistent at about 1.6 cm per pixel across every printed room size, so pieces line up well, but check doors, stairs, radiators and joinery in person before you buy. Turn on <b>Original</b> to compare against the agent's drawing.</p>`;
@@ -515,7 +515,7 @@ function listDialog() {
     const its = items.filter(i => i.f === f); if (!its.length) return '';
     return `<tr class="grp"><td colspan="6">${esc(F.name)} floor · ${its.length} pieces</td></tr>` + its.map(i => {
       const room = roomAt(f, i.x, i.y), iss = fitIssues(i);
-      return `<tr><td><b>${esc(itemName(i))}</b><div class="cmeta">${esc(room ? room.n : '')}${iss.length ? ' · <span style="color:var(--bad)">' + esc(iss[0].t) + '</span>' : ''}</div></td><td class="num">${Number(i.w)} × ${Number(i.d)}</td>
+      return `<tr><td><b>${esc(itemName(i))}</b><div class="cmeta">${esc(room ? room.n : '')}${iss.length ? ' · <span style="color:var(--bad)">' + esc(issueText(iss[0])) + '</span>' : ''}</div></td><td class="num">${Number(i.w)} × ${Number(i.d)}</td>
       <td><select data-lst="${esc(i.id)}">${STATUS.map(([k, n]) => `<option value="${esc(k)}"${i.status === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></td>
       <td><input class="price" data-lpr="${esc(i.id)}" type="number" min="0" value="${esc(i.price)}" placeholder="£"></td>
       <td>${/^https:\/\//.test(i.link || '') ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">Link</a>` : ''}</td>
@@ -661,6 +661,11 @@ function bindUI() {
   $('libChips').onclick = e => { const c = e.target.closest('[data-chip]'); if (!c) return; if (LIB.tab === 'mine') LIB.filter = c.dataset.chip; else LIB.cat = c.dataset.chip; renderLibrary(); };
   const list = $('libList');
   list.addEventListener('dragstart', e => { const c = e.target.closest('[data-ref]'); if (!c) return; e.dataTransfer.setData('text/x-ref', c.dataset.ref); e.dataTransfer.effectAllowed = 'copy'; });
+  // Committing a focused note/field re-renders the list between press and release, and the browser then
+  // sends no click: when that happened, add the pressed card on release instead.
+  let lost = null;
+  list.addEventListener('pointerdown', e => { const c = e.target.closest('[data-ref]'); lost = null; blurInspector(); if (c && !c.isConnected) lost = c.dataset.ref; });
+  list.addEventListener('pointerup', () => { const ref = lost; lost = null; if (ref) addItem(ref); });
   list.addEventListener('click', e => { const c = e.target.closest('[data-ref]'); if (c) addItem(c.dataset.ref); });
   list.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.ref) { e.preventDefault(); addItem(e.target.dataset.ref); } });
 

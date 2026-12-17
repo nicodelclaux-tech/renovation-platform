@@ -213,8 +213,48 @@ export async function overlapTextIsCapped() {
   const names = ['A', 'B', 'C', 'D', 'E'];
   const { page } = await openWith(seed([item('iA', { name: 'Zed' }), ...names.map((n, i) => item('i' + n, { name: 'Chair ' + n }))]));
   const text = await page.evaluate(() => planner.fitIssues(planner.layout().items[0]).map(i => i.t).join('|'));
-  assert(text.includes('Overlaps Chair A, Chair B, Chair C +2 more'), 'capped text: ' + text);
-  await page.evaluate(() => { planner.state.sel = new Set(['iA']); planner.renderAll(); });
+  assert(text.includes('Chair D, Chair E'), 'issue data keeps every name (exports): ' + text);
+  await page.evaluate(() => {   // move the stack to a spot with no wall or joinery issue
+    const items = planner.layout().items, probe = { ...items[0], id: 'probe', name: 'p' };
+    outer: for (let y = 300; y < 1600; y += 40) for (let x = 200; x < 700; x += 40) {
+      Object.assign(probe, { x, y });
+      if (!planner.fitIssues(probe, []).length) { for (const it of items) { it.x = x; it.y = y; } break outer; }
+    }
+    planner.state.sel = new Set(['iA']); planner.renderAll();
+  });
   assert((await page.textContent('#inspector .issues')).includes('+2 more'), 'inspector shows the cap');
   assert(!(await page.textContent('#inspector .issues')).includes('Chair D'), 'fourth name hidden');
+  assert((await page.textContent('#inspector .issues')).includes('Overlaps Chair A, Chair B, Chair C +2 more'), 'capped wording');
+  await page.click('#listBtn');
+  const row = await page.textContent('#modalBody tr:has([data-lst="iA"])');
+  assert(row.includes('+2 more') && !row.includes('Chair D'), 'list dialog capped: ' + row);
+}
+
+// 13. An empty note abandoned inside another edit (add piece) leaves no undo step of its own.
+export async function emptyNoteDroppedInsideAnotherEdit() {
+  const { page, errors } = await openWith(two());
+  await page.keyboard.press('n');
+  const p = await toScreen(page, 650, 900);
+  await page.mouse.click(p.x, p.y);
+  assert.equal(await page.evaluate(() => planner.layout().notes.length), 1, 'note pinned');
+  await page.click('#libList .card');   // first click blurs the note and adds the piece
+  assert.equal(await count(page), 3, 'piece added on the first click');
+  assert.equal(await page.evaluate(() => planner.layout().notes.length), 0, 'empty note dropped');
+  await page.click('#undoBtn');
+  assert.equal(await count(page), 2, 'one undo removes the piece');
+  assert.equal(await page.evaluate(() => planner.layout().notes.length), 0, 'the empty note does not come back');
+  assert.equal(await page.isDisabled('#undoBtn'), true, 'no leftover "add note" step');
+  await page.click('#redoBtn');
+  assert.equal(await page.evaluate(() => planner.layout().notes.length), 0, 'redo keeps it gone');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 14. A press that dragged the piece does not count towards a double-click rotate.
+export async function dragThenPressDoesNotRotate() {
+  const { page } = await openWith(two());
+  const p = await itemPoint(page, 'iA');
+  await page.mouse.move(p.x, p.y); await page.mouse.down(); await page.mouse.move(p.x + 40, p.y + 30, { steps: 5 }); await page.mouse.up();
+  const q = await itemPoint(page, 'iA');
+  await page.mouse.click(q.x, q.y);
+  assert.equal((await getItem(page, 'iA')).rot, 0, 'not rotated');
 }
