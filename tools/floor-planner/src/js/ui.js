@@ -6,9 +6,27 @@ const LIB = { tab: 'mine', cat: 'all', filter: 'all', q: '' };
 const STATUS = [['owned', 'Owned'], ['buy', 'To buy'], ['consider', 'Considering']];
 const SWATCHES = ['#eadfca', '#c9b8a0', '#8a949c', '#5d6b78', '#2f3033', '#a47b52', '#7a5a3c', '#d8d5ce', '#6f7f73', '#b3603a', '#c9a98a', '#3d6e9e'];
 const NOTE_KINDS = [['keep', 'Keep'], ['compromise', 'Compromise'], ['unplaced', 'Unplaced'], ['note', 'Note']];
+/* A price is empty or a number >= 0, kept as a string like the field. */
+const cleanPrice = v => { const n = parseFloat(v); return Number.isFinite(n) ? String(Math.max(0, n)) : ''; };
 const money = v => '£' + Math.round(v).toLocaleString('en-GB');
 
+/* A pinned note left empty is dropped once it is no longer selected. Its add step goes with it
+ * (or, if that step is not the latest, nothing is recorded), so it never costs an undo step. */
+let lastNote = null;
+function dropEmptyNote() {
+  const id = lastNote; lastNote = S.selNote;
+  if (!id || id === S.selNote) return;
+  const l = layout(), n = l.notes.find(x => x.id === id);
+  if (!n || (n.text || '').trim()) return;
+  l.notes = l.notes.filter(x => x.id !== id);
+  const strip = s => { const p = JSON.parse(s); for (const L of p.layouts) L.notes = L.notes.filter(x => x.id !== id); return JSON.stringify(p); };
+  if (H.pending != null) H.pending = strip(H.pending);
+  const top = H.undo[H.undo.length - 1];
+  if (top && top.label === 'Add note' && top.s === snapshot()) H.undo.pop();
+  save();
+}
 function renderAll() {
+  dropEmptyNote();
   renderFloors(); renderPlan(); renderInspector(); renderLibrary(); updateHistoryButtons(); updateStatus();
   if (V3.ready) { mark3d(false); }
   $('layoutName').textContent = layout().name;
@@ -106,7 +124,7 @@ function renderLibrary() {
   const card = d => {
     const left = d.own ? d.qty - placedCount(d.id) : null;
     const src = d.own && SOURCE_INFO[d.q] ? `<span class="badge ${esc(SOURCE_INFO[d.q][0])}">${esc(SOURCE_INFO[d.q][1])}</span>` : '';
-    return `<div class="card${left === 0 ? ' dim' : ''}" draggable="true" data-ref="${esc(d.id)}" tabindex="0" role="button" aria-label="Add ${esc(d.name)}">` +
+    return `<div class="card${left === 0 ? ' spent' : ''}" draggable="true" data-ref="${esc(d.id)}" tabindex="0" role="button" aria-label="Add ${esc(d.name)}">` +
       `<div class="thumb">${iconThumb(d)}</div><div><div class="cname">${esc(d.name)}</div><div class="cmeta">${Number(d.w)} × ${Number(d.d)} cm ${src}</div></div>` +
       (d.own ? `<span class="qty${left ? '' : ' zero'}" title="${Math.max(0, left)} of ${Number(d.qty)} not yet placed in this layout">${Math.max(0, left)} left</span>` : '') + '</div>';
   };
@@ -116,7 +134,15 @@ function renderLibrary() {
     for (const [k, n] of CATEGORIES) { const g = defs.filter(d => d.cat === k); if (g.length) html += `<div class="libgroup">${esc(n)}</div>` + g.map(card).join(''); }
     if (S.project.custom.length) html += '<div class="libgroup">Custom</div>' + S.project.custom.map(card).join('');
   } else html = defs.map(card).join('');
-  $('libList').innerHTML = html;
+  const list = $('libList'), had = list.contains(document.activeElement) ? document.activeElement.dataset.ref : null;
+  list.innerHTML = html;
+  if (had) { const c = [...list.querySelectorAll('[data-ref]')].find(x => x.dataset.ref === had); if (c) c.focus(); }
+}
+/* The indoor room with the biggest floor area (label position = its centre). */
+function largestRoom(f) {
+  const F = PLAN[f], areaOf = l => { const p = F.areas[l.area].p; let a = 0; for (let i = 0, n = p.length; i < n; i += 2) { const j = (i + 2) % n; a += p[i] * p[j + 1] - p[j] * p[i + 1]; } return Math.abs(a) / 2; };
+  const rooms = F.labels.filter(l => l.k !== 'outdoor' && l.area >= 0 && F.areas[l.area]);
+  return rooms.sort((a, b) => areaOf(b) - areaOf(a))[0] || F.labels.find(l => l.dims) || F.labels[0];
 }
 function viewCentre() { return [cam.x + svgW / cam.s / 2, cam.y + svgH / cam.s / 2]; }
 function addItem(ref, x, y) {
@@ -124,7 +150,7 @@ function addItem(ref, x, y) {
   if (d.own && d.qty - placedCount(ref) <= 0) toast(`All ${d.qty} of “${d.name}” are already placed – adding an extra copy`);
   if (x == null) {
     [x, y] = viewCentre();
-    if (S.view.mode === '3d') { const l = PLAN[S.view.floor].labels.find(l => l.dims) || PLAN[S.view.floor].labels[0]; x = l.x; y = l.y; }
+    if (S.view.mode === '3d') { const l = largestRoom(S.view.floor); x = l.x; y = l.y; }
   }
   const it = newItem(ref, S.view.floor, Math.round(x), Math.round(y));
   change('Add ' + d.name, () => { layout().items.push(it); S.sel = new Set([it.id]); S.selNote = null; S.selMeasure = null; });
@@ -253,7 +279,7 @@ function multiPanel(sel) {
   <h3>Align</h3><div class="row">${al.map(([k, n]) => `<button class="btn sm" type="button" data-align="${k}">${n}</button>`).join('')}</div>
   <h3>Distribute</h3><div class="row"><button class="btn sm" type="button" data-dist="x" ${sel.length < 3 ? 'disabled' : ''}>Evenly across</button><button class="btn sm" type="button" data-dist="y" ${sel.length < 3 ? 'disabled' : ''}>Evenly down</button></div>
   <h3>Set status</h3><div class="seg" style="width:100%">${STATUS.map(([k, n]) => `<button type="button" style="flex:1;justify-content:center" data-status="${esc(k)}">${esc(n)}</button>`).join('')}</div>
-  <h3>Actions</h3><div class="row"><button class="btn sm" type="button" data-act="rotR">Rotate 90°</button><button class="btn sm" type="button" data-act="dup">Duplicate</button><button class="btn sm" type="button" data-act="lock">Lock all</button><button class="btn sm danger" type="button" data-act="del">Remove</button></div>
+  <h3>Actions</h3><div class="row"><button class="btn sm" type="button" data-act="rotR">Rotate 90°</button><button class="btn sm" type="button" data-act="dup">Duplicate</button><button class="btn sm" type="button" data-act="lock">${sel.every(i => i.locked) ? 'Unlock all' : 'Lock all'}</button><button class="btn sm danger" type="button" data-act="del">Remove</button></div>
   <ul class="issues" style="margin-top:14px">${sel.map(i => `<li class="${fitIssues(i).length ? '' : 'ok'}"><button type="button" data-pick="${esc(i.id)}">${esc(itemName(i))}</button></li>`).join('')}</ul>`;
 }
 
@@ -309,7 +335,7 @@ function bindInspector() {
     else if (id === 'fFloor' && it) { const f = +t.value; change('Move to floor', () => { const l = PLAN[f].labels.find(l => l.dims) || PLAN[f].labels[0]; it.f = f; it.x = l.x; it.y = l.y; }); setFloor(f); S.sel = new Set([it.id]); renderAll(); }
     else if (id === 'fColor' && it) change('Change colour', () => { it.color = t.value; });
     else if (id === 'fName' && it) change('Rename', () => { const v = t.value.trim(); it.name = v && v !== def(it.ref).name ? v : ''; });
-    else if (id === 'fPrice' && it) change('Set price', () => { it.price = t.value; });
+    else if (id === 'fPrice' && it) change('Set price', () => { it.price = cleanPrice(t.value); t.value = it.price; });
     else if (id === 'fLink' && it) change('Set link', () => { it.link = t.value.trim(); });
     else if (id === 'fNotes' && it) change('Edit notes', () => { it.notes = t.value; });
     else if (id === 'noteText' && T.note) { T.note.text = t.value; noteCommit(); }
@@ -342,7 +368,7 @@ function action(a, T) {
   const noteId = T ? T.note && T.note.id : S.selNote, measureId = T ? T.measure && T.measure.id : S.selMeasure;
   if (a === 'rotR' || a === 'rotL') { if (sel.length) change('Rotate', () => sel.forEach(i => { i.rot = ((Math.round(i.rot / 90) * 90 + (a === 'rotR' ? 90 : -90)) % 360 + 360) % 360; })); }
   else if (a === 'dup') duplicateSel();
-  else if (a === 'del') deleteSel();
+  else if (a === 'del') deleteSel(sel);
   else if (a === 'lock') { const lock = !sel.every(i => i.locked); change(lock ? 'Lock' : 'Unlock', () => sel.forEach(i => { i.locked = lock; })); }
   else if (a === 'reset') change('Reset size', () => sel.forEach(i => { const D = def(i.ref); i.w = D.w; i.d = D.d; i.h = D.h; i.measured = false; }));
   else if (a === 'delNote' && noteId) change('Delete note', () => { layout().notes = layout().notes.filter(n => n.id !== noteId); if (S.selNote === noteId) S.selNote = null; });
@@ -352,11 +378,19 @@ function duplicateSel(offset = 25) {
   const sel = selectedItems(); if (!sel.length) return;
   change('Duplicate', () => { const copies = sel.map(i => ({ ...i, id: uid('i'), x: i.x + offset, y: i.y + offset, locked: false })); layout().items.push(...copies); S.sel = new Set(copies.map(c => c.id)); });
 }
-function deleteSel() {
-  if (S.selNote) return action('delNote');
-  if (S.selMeasure) return action('delMeasure');
-  const sel = selectedItems(); if (!sel.length) return;
-  change(sel.length > 1 ? `Remove ${sel.length} pieces` : 'Remove ' + itemName(sel[0]), () => { layout().items = layout().items.filter(i => !S.sel.has(i.id)); S.sel.clear(); });
+/* items: the pieces to remove (from the inspector panel), else the selection. Locked pieces stay. */
+function deleteSel(items) {
+  if (!items) {
+    if (S.selNote) return action('delNote');
+    if (S.selMeasure) return action('delMeasure');
+    items = selectedItems();
+  }
+  if (!items.length) return;
+  const gone = items.filter(i => !i.locked);
+  if (gone.length < items.length) toast('Locked pieces were kept – unlock them to delete');
+  if (!gone.length) return;
+  const ids = new Set(gone.map(i => i.id));
+  change(gone.length > 1 ? `Remove ${gone.length} pieces` : 'Remove ' + itemName(gone[0]), () => { layout().items = layout().items.filter(i => !ids.has(i.id)); for (const id of ids) S.sel.delete(id); });
 }
 function alignSel(k) {
   const sel = selectedItems().filter(i => !i.locked); if (sel.length < 2) return;
@@ -393,6 +427,9 @@ function toggleMenu(open) {
   if (open) renderLayoutMenu();
   m.hidden = !open; b.setAttribute('aria-expanded', String(open));
 }
+function duplicateLayout() {
+  change('Duplicate layout', () => { const c = JSON.parse(JSON.stringify(layout())); c.id = uid('L'); c.name = layout().name + ' (copy)'; c.items.forEach(i => { i.id = uid('i'); }); S.project.layouts.push(c); S.view.compare = S.project.active; S.project.active = c.id; S.sel.clear(); });
+}
 function bindLayoutMenu() {
   $('layoutBtn').onclick = e => { e.stopPropagation(); toggleMenu(); };
   document.addEventListener('pointerdown', e => { if (!$('layoutMenu').hidden && !e.target.closest('.menuwrap')) toggleMenu(false); });
@@ -401,7 +438,7 @@ function bindLayoutMenu() {
     toggleMenu(false);
     if (b.dataset.layout) { S.project.active = b.dataset.layout; if (S.view.compare === b.dataset.layout) S.view.compare = null; S.sel.clear(); save(); renderAll(); toast('Switched to ' + layout().name); }
     else if ('compare' in b.dataset) { S.view.compare = b.dataset.compare || null; renderPlan(); }
-    else if (b.dataset.lact === 'dup') change('Duplicate layout', () => { const c = JSON.parse(JSON.stringify(layout())); c.id = uid('L'); c.name = layout().name + ' (copy)'; c.items.forEach(i => { i.id = uid('i'); }); S.project.layouts.push(c); S.view.compare = S.project.active; S.project.active = c.id; S.sel.clear(); });
+    else if (b.dataset.lact === 'dup') duplicateLayout();
     else if (b.dataset.lact === 'new') change('New layout', () => { const c = { id: uid('L'), name: 'Layout ' + (S.project.layouts.length + 1), items: [], notes: [], measures: [] }; S.project.layouts.push(c); S.project.active = c.id; S.sel.clear(); });
     else if (b.dataset.lact === 'rename') { const v = await promptDialog('Rename layout', 'Name', layout().name); if (v) change('Rename layout', () => { layout().name = v; }); }
     else if (b.dataset.lact === 'del') { if (await confirmDialog('Delete layout?', `“${layout().name}” and its ${layout().items.length} pieces will be removed. You can undo this.`, 'Delete')) change('Delete layout', () => { S.project.layouts = S.project.layouts.filter(l => l.id !== S.project.active); S.project.active = S.project.layouts[0].id; if (S.view.compare === S.project.active) S.view.compare = null; S.sel.clear(); }); }
@@ -488,8 +525,8 @@ function listDialog() {
   const unplaced = [...DEFS.values()].filter(d => d.own && d.qty - placedCount(d.id) > 0);
   openModal('List & budget', `<div class="totals">
     <div class="kpi"><b>${items.length}</b><span>pieces in “${esc(layout().name)}”</span></div>
-    <div class="kpi"><b>${money(total('buy'))}</b><span>to buy</span></div>
-    <div class="kpi"><b>${money(total('consider'))}</b><span>considering</span></div>
+    <div class="kpi"><b id="kBuy">${money(total('buy'))}</b><span>to buy</span></div>
+    <div class="kpi"><b id="kConsider">${money(total('consider'))}</b><span>considering</span></div>
     <div class="kpi"><b>${unplaced.reduce((a, d) => a + d.qty - placedCount(d.id), 0)}</b><span>owned, not placed</span></div></div>
     <div style="overflow-x:auto"><table class="list"><thead><tr><th>Piece</th><th class="num">Size cm</th><th>Status</th><th>Price</th><th>Link</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="empty">No pieces yet.</td></tr>'}</tbody></table></div>
     ${unplaced.length ? `<h3 style="font-size:13px;margin:20px 0 6px">Owned but not placed</h3><table class="list"><tbody>${unplaced.map(d => `<tr><td><b>${esc(d.name)}</b><div class="cmeta">${esc(d.hint || '')}</div></td><td class="num">${Number(d.w)} × ${Number(d.d)}</td><td class="num">${Number(d.qty - placedCount(d.id))} of ${Number(d.qty)}</td><td><button class="btn sm" type="button" data-addref="${esc(d.id)}">Place</button></td></tr>`).join('')}</tbody></table>` : ''}
@@ -497,7 +534,8 @@ function listDialog() {
   const body = $('modalBody');
   body.onchange = e => {
     const t = e.target, id = t.dataset.lst || t.dataset.lpr; const it = items.find(i => i.id === id); if (!it) return;
-    change(t.dataset.lst ? 'Set status' : 'Set price', () => { if (t.dataset.lst) it.status = t.value; else it.price = t.value; });
+    change(t.dataset.lst ? 'Set status' : 'Set price', () => { if (t.dataset.lst) it.status = t.value; else { it.price = cleanPrice(t.value); t.value = it.price; } });
+    $('kBuy').textContent = money(total('buy')); $('kConsider').textContent = money(total('consider'));
   };
   body.onclick = e => {
     const b = e.target.closest('button'); if (!b) return;
@@ -516,7 +554,7 @@ function commands() {
     ['Toggle clearance zones', () => setToggle('clearances'), 'C'], ['Toggle distances', () => setToggle('dims'), 'D'], ['Toggle original drawing', () => setToggle('underlay'), 'O'],
     ['Measure', () => setTool('measure'), 'M'], ['Pin a note', () => setTool('note'), 'N'],
     ['List & budget', listDialog], ['Export…', exportDialog], ['Make a custom piece', customDialog], ['Shortcuts and tips', shortcutsDialog, '?'],
-    ['Duplicate this layout', () => { toggleMenu(true); }], ['Undo', undo, '⌘Z'], ['Redo', redo, '⇧⌘Z'],
+    ['Duplicate this layout', duplicateLayout], ['Undo', undo, '⌘Z'], ['Redo', redo, '⇧⌘Z'],
     ['Reset to the move-in proposal…', resetProject],
   ];
   for (const d of [...DEFS.values(), ...S.project.custom]) c.push([`Add ${d.name}`, () => addItem(d.id), d.own ? 'mine' : d.cat]);
@@ -527,7 +565,10 @@ function paletteDialog() {
   const all = commands(); let cur = 0, shown = [];
   const draw = () => {
     const q = $('palQ').value.trim().toLowerCase();
-    shown = all.filter(([n]) => !q || q.split(/\s+/).every(w => n.toLowerCase().includes(w))).slice(0, 40);
+    const rank = n => { n = n.toLowerCase(); return n === q ? 0 : n.startsWith(q) ? 1 : 2; };
+    shown = all.filter(([n]) => !q || q.split(/\s+/).every(w => n.toLowerCase().includes(w)));
+    if (q) shown = shown.map((c, i) => [rank(c[0]), i, c]).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
+    shown = shown.slice(0, 40);
     cur = Math.min(cur, Math.max(0, shown.length - 1));
     $('palList').innerHTML = shown.map(([n, , k], i) => `<li role="option" data-i="${i}" class="${i === cur ? 'on' : ''}"><span>${esc(n)}</span><small>${esc(k || '')}</small></li>`).join('') || '<li>No match</li>';
   };
@@ -608,6 +649,7 @@ function bindUI() {
   $('listBtn').onclick = listDialog; $('exportBtn').onclick = exportDialog; $('paletteBtn').onclick = paletteDialog; $('helpBtn').onclick = shortcutsDialog;
   $('customBtn').onclick = customDialog;
   $('warnBtn').onclick = () => { S.sel.clear(); S.selNote = null; S.selMeasure = null; renderAll(); $('app').classList.add('show-right'); };
+  $('projName').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } };
   $('projName').onchange = e => change('Rename project', () => { S.project.name = e.target.value.trim() || '19 Stratford Road'; });
   $('toggleLeft').onclick = () => { $('app').classList.toggle('show-left'); $('app').classList.remove('show-right'); };
   $('toggleRight').onclick = () => { $('app').classList.toggle('show-right'); $('app').classList.remove('show-left'); };

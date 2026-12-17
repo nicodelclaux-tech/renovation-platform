@@ -234,6 +234,8 @@ function drawMinimapView() {
 
 /* ---------- interaction ---------- */
 let drag = null;
+/* What the last pointerdown hit: the click re-renders the pieces, so a dblclick's own target is stale. */
+let downHit = {}, lastTap = null;
 const pointers = new Map();
 let spaceDown = false;
 
@@ -269,9 +271,10 @@ function setupPlan() {
   svg.addEventListener('pointerup', onUp);
   svg.addEventListener('pointercancel', onUp);
   svg.addEventListener('dblclick', e => {
-    const h = hitInfo(e);
-    if (h.item) { const it = layout().items.find(i => i.id === h.item); if (it && !it.locked) change('Rotate', () => { it.rot = (Math.round(it.rot / 90) * 90 + 90) % 360; }); }
-    else if (!h.note && !h.measure) fitView();
+    // a double-click on a piece is handled in onDown (the first click re-renders the piece, so the
+    // browser may not send a dblclick at all); here only empty canvas is left
+    const h = downHit;
+    if (!h.item && !h.note && !h.measure && !h.handle) fitView();
   });
   svg.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
   svg.addEventListener('drop', e => {
@@ -298,6 +301,8 @@ function blurInspector() {
 }
 
 function onDown(e) {
+  downHit = hitInfo(e);
+  const tap = lastTap; lastTap = null;   // only back-to-back presses on one piece make a double-click
   blurInspector();
   const svg = $('plan');
   svg.setPointerCapture(e.pointerId);
@@ -340,6 +345,13 @@ function onDown(e) {
     S.selNote = null; S.selMeasure = null;
     if (e.shiftKey || e.metaKey || e.ctrlKey) { S.sel.has(hit.item) ? S.sel.delete(hit.item) : S.sel.add(hit.item); renderAll(); return; }
     if (!S.sel.has(hit.item)) { S.sel.clear(); S.sel.add(hit.item); }
+    lastTap = { id: hit.item, t: e.timeStamp, x: e.clientX, y: e.clientY };
+    if (tap && tap.id === hit.item && e.timeStamp - tap.t < 450 && Math.hypot(e.clientX - tap.x, e.clientY - tap.y) < 8) {
+      lastTap = null;
+      const it = layout().items.find(i => i.id === hit.item);
+      if (it && !it.locked) change('Rotate', () => { it.rot = (Math.round(it.rot / 90) * 90 + 90) % 360; }); else renderAll();
+      return;
+    }
     const movers = selectedItems().filter(i => !i.locked);
     begin();
     drag = { kind: 'move', sx: e.clientX, sy: e.clientY, wx, wy, moved: false, start: movers.map(i => ({ it: i, x: i.x, y: i.y })), e };

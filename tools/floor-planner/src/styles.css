@@ -89,7 +89,7 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .card{display:grid;grid-template-columns:52px minmax(0,1fr) auto;gap:10px;align-items:center;padding:7px 8px;border-radius:9px;cursor:grab;border:1px solid transparent;user-select:none}
 .card:hover{background:var(--hover);border-color:var(--line)}
 .card:active{cursor:grabbing}
-.card.dim{opacity:.5}
+.card.spent .cname{color:var(--muted)}.card.spent .thumb{opacity:.6}
 .thumb{width:52px;height:52px;border-radius:8px;background:var(--panel2);border:1px solid var(--line);display:grid;place-items:center;overflow:hidden}
 .thumb svg{width:44px;height:44px;stroke:none}
 .cname{font-weight:700;font-size:13.5px;line-height:1.25;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}

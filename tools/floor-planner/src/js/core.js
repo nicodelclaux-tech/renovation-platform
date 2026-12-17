@@ -396,7 +396,7 @@ function fitIssues(it, items = floorItems(it.f)) {
   if (out > total * 0.05) issues.push({ k: 'out', t: 'Partly outside the floor' });
   if (solid(it)) {
     const hits = items.filter(o => o !== it && o.id !== it.id && solid(o) && obbOverlap(it, o));
-    if (hits.length) issues.push({ k: 'overlap', t: 'Overlaps ' + hits.map(itemName).join(', ') });
+    if (hits.length) { const names = hits.map(itemName); issues.push({ k: 'overlap', t: 'Overlaps ' + names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3} more` : '') }); }
   }
   return issues;
 }
