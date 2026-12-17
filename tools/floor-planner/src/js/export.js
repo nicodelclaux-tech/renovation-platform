@@ -229,7 +229,7 @@ async function shareDialog() {
 function pasteDialog() {
   openModal('Paste a share code', `<textarea class="codebox" id="codeIn" placeholder="SRP1.…" autofocus></textarea><div class="mfoot"><button class="btn" type="button" data-m="0">Cancel</button><button class="btn primary" type="button" id="codeGo">Add layout</button></div>`, 'narrow');
   $('codeGo').onclick = async () => {
-    try { const p = await readCode($('codeIn').value); if (!validProject(normalise(p))) throw 0; closeModal(); mergeLayouts(p); }
+    try { const res = normalise(await readCode($('codeIn').value)); if (!res) throw 0; closeModal(); mergeLayouts(res.project); repairedToast(res); }
     catch { toast('That code could not be read'); }
   };
 }
@@ -241,13 +241,16 @@ function mergeLayouts(p) {
   });
   toast('Imported ' + layout().name);
 }
+function repairedToast(res) { if (res.repaired) toast(`Some damaged entries were repaired (${res.repaired})`); }
 async function importFile(file) {
   try {
     const p = JSON.parse(await file.text());
-    if (p && p.version === 1 && Array.isArray(p.pieces)) { const items = migrateLegacy(p.pieces); change('Import layout', () => { S.project.layouts.push({ id: uid('L'), name: (p.name || 'Imported') + ' (v1)', items, notes: [], measures: [] }); S.project.active = S.project.layouts[S.project.layouts.length - 1].id; }); toast('Imported version 1 layout'); return; }
-    if (!validProject(normalise(p))) throw 0;
-    if (await confirmDialog('Open this project?', `Replace everything with “${p.name}” (${p.layouts.length} layouts)? Choose Cancel to add its layouts alongside yours.`, 'Replace')) change('Open project', () => { S.project = p; S.sel.clear(); });
-    else mergeLayouts(p);
+    if (p && p.version === 1 && Array.isArray(p.pieces)) { const items = migrateLegacy(p.pieces); change('Import layout', () => { S.project.layouts.push({ id: uid('L'), name: String(p.name || 'Imported').slice(0, 195) + ' (v1)', items, notes: [], measures: [] }); S.project.active = S.project.layouts[S.project.layouts.length - 1].id; }); toast('Imported version 1 layout'); return; }
+    const res = normalise(p); if (!res) throw 0;
+    const q = res.project;
+    if (await confirmDialog('Open this project?', `Replace everything with “${q.name}” (${q.layouts.length} layouts)? Choose Cancel to add its layouts alongside yours.`, 'Replace')) change('Open project', () => { S.project = q; S.sel.clear(); });
+    else mergeLayouts(q);
+    repairedToast(res);
   } catch { toast('That file is not a planner project'); }
 }
 

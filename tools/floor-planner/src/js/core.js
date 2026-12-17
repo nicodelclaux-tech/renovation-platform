@@ -58,8 +58,11 @@ function defaultProject() {
   return {
     version: 2, name: '19 Stratford Road', custom: [], active: 'L1',
     layouts: [{ id: 'L1', name: 'Move-in proposal', items, notes, measures: [] }],
-    settings: { walls: { lg: '#f1eee8', g: '#efebe4', f1: '#f2efea', f2: '#f2efea', f3: '#f2efea' }, floorFinish: 'oak' },
+    settings: defaultSettings(),
   };
+}
+function defaultSettings() {
+  return { walls: { lg: '#f1eee8', g: '#efebe4', f1: '#f2efea', f2: '#f2efea', f3: '#f2efea' }, floorFinish: 'oak' };
 }
 
 /* Point dining chairs and stools at the nearest table (one-off, for imported layouts). */
@@ -69,7 +72,7 @@ function faceSeats(items) {
     if (!['chair', 'stool'].includes(def(it.ref).shape)) continue;
     let best = null, bd = 1e9;
     for (const t of tables) if (t.f === it.f) { const dd = Math.hypot(t.x - it.x, t.y - it.y); if (dd < bd) { bd = dd; best = t; } }
-    if (best && bd < 250) it.rot = Math.round(Math.atan2(-(best.x - it.x), best.y - it.y) * 180 / Math.PI / 5) * 5;
+    if (best && bd < 250) it.rot = (Math.round(Math.atan2(-(best.x - it.x), best.y - it.y) * 180 / Math.PI / 5) * 5 + 360) % 360;
   }
 }
 
@@ -84,25 +87,148 @@ function migrateLegacy(pieces) {
     items.push(newItem(map[p.id], p.f, x, y, { rot, w: p.w, d: p.d, measured: !!p.measured }));
   }
   faceSeats(items);
-  return items;
+  const res = normalise({ version: 2, layouts: [{ id: 'L', items }] });
+  return res ? res.project.layouts[0].items : [];
 }
 
-function validProject(p) {
-  return p && p.version === 2 && Array.isArray(p.layouts) && p.layouts.length && p.layouts.every(l => Array.isArray(l.items) && l.items.every(i =>
-    i && typeof i.id === 'string' && Number.isInteger(i.f) && PLAN[i.f] && [i.x, i.y, i.w, i.d, i.rot].every(Number.isFinite) && i.w > 0 && i.d > 0));
-}
-function normalise(p) {
-  p.custom = p.custom || []; p.settings = p.settings || defaultProject().settings;
-  for (const l of p.layouts) { l.notes = l.notes || []; l.measures = l.measures || []; for (const i of l.items) { i.h = i.h || def(i.ref).h; i.color = i.color || def(i.ref).color; i.status = i.status || 'consider'; } }
-  if (!p.layouts.some(l => l.id === p.active)) p.active = p.layouts[0].id;
-  return p;
-}
+/* ---------- validation and repair of stored, imported and shared projects ----------
+ * normalise(raw) builds a clean copy: every id, colour, number, enum and string is checked,
+ * bad values are replaced or the entry dropped. Returns {project, repaired} where repaired
+ * counts the entries fixed or dropped, or null when there is no recognisable layout at all.
+ * Missing optional fields quietly take their defaults (older saves) and are not counted. */
+const ID_RE = /^[A-Za-z0-9_:.-]{1,64}$/;
+const COLOUR_RE = /^#[0-9a-fA-F]{6}$/;
+const XY_MIN = -5000, XY_MAX = 10000, SIZE_MIN = 1, SIZE_MAX = 2000;
+function normalise(raw) {
+  if (!raw || typeof raw !== 'object' || !Array.isArray(raw.layouts)) return null;
+  const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+  let repaired = 0, dirty = false;
+  const flag = v => { dirty = true; return v; };
+  // value checkers: undefined takes the default quietly, anything else invalid marks the entry dirty
+  const id = (v, prefix, seen) => {
+    if (typeof v === 'string' && ID_RE.test(v) && !seen.has(v)) { seen.add(v); return v; }
+    dirty = true; const n = uid(prefix); seen.add(n); return n;
+  };
+  const num = (v, lo, hi, dflt) => {
+    if (typeof v !== 'number' || !Number.isFinite(v)) return v === undefined ? dflt : flag(dflt);
+    const c = clamp(v, lo, hi); if (c !== v) dirty = true; return c;
+  };
+  const str = (v, max, dflt = '') => {
+    if (v === undefined || v === null) return v === null ? flag(dflt) : dflt;
+    const s = String(v).slice(0, max); if (typeof v !== 'string' || s !== v) dirty = true; return s;
+  };
+  const oneOf = (v, list, dflt) => list.includes(v) ? v : v === undefined ? dflt : flag(dflt);
+  const colour = (v, dflt) => typeof v === 'string' && COLOUR_RE.test(v) ? v : v === undefined ? dflt : flag(dflt);
+  const floor = v => typeof v === 'number' && Number.isFinite(v) ? num(Math.round(v) === v ? v : flag(Math.round(v)), 0, PLAN.length - 1) : undefined;
+  // any finite angle is meaningful, so bringing it into [0, 360) is not counted as a repair
+  const rot = v => typeof v === 'number' && Number.isFinite(v) ? ((v % 360) + 360) % 360 : v === undefined ? 0 : flag(0);
+  const price = v => {
+    if (v === undefined || v === '') return '';
+    const n = typeof v === 'string' && v.trim() !== '' ? +v : v;
+    return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : flag('');
+  };
+  // run one entry through its cleaner; count it once if it was dropped or anything in it was fixed
+  const entries = (list, clean) => {
+    if (!Array.isArray(list)) { if (list !== undefined) repaired++; return []; }
+    const out = [];
+    for (const x of list) {
+      dirty = false;
+      const c = isObj(x) ? clean(x) : null;
+      if (!c) { repaired++; continue; }
+      if (dirty) repaired++;
+      out.push(c);
+    }
+    return out;
+  };
 
+  const statuses = STATUS.map(s => s[0]), kinds = NOTE_KINDS.map(k => k[0]), cats = CATEGORIES.map(c => c[0]);
+  const shapes = [...new Set([...CATALOGUE_ROWS.map(r => r[3]), ...INVENTORY_ROWS.map(r => r[2])])];
+
+  // custom pieces first, so item refs can follow any re-issued id
+  const customSeen = new Set(), customIds = new Map();
+  const customRaw = isObj(raw.custom) ? Object.values(raw.custom) : raw.custom;
+  const custom = entries(customRaw, c => {
+    const cid = id(c.id, 'c:', customSeen);
+    if (typeof c.id === 'string' && !ID_RE.test(c.id) && !customIds.has(c.id)) customIds.set(c.id, cid);
+    return {
+      id: cid, name: str(c.name, 200, 'Custom piece') || 'Custom piece', cat: oneOf(c.cat, cats, 'other'), shape: oneOf(c.shape, shapes, 'cabinet'),
+      w: num(c.w, SIZE_MIN, SIZE_MAX, 100), d: num(c.d, SIZE_MIN, SIZE_MAX, 50), h: num(c.h, SIZE_MIN, SIZE_MAX, 75), color: colour(c.color, '#b9b3a6'),
+      extra: isObj(c.extra) ? Object.fromEntries(Object.entries(c.extra).filter(([k, v]) => /^[A-Za-z]{1,32}$/.test(k) && (typeof v === 'boolean' || Number.isFinite(v)))) : {},
+      own: false, custom: true,
+    };
+  });
+  const customById = new Map(custom.map(c => [c.id, c]));
+  const lookup = ref => DEFS.get(ref) || customById.get(ref) || DEFS.get('box');
+
+  const layoutSeen = new Set(), layoutIds = new Map();
+  const layouts = entries(raw.layouts, l => {
+    if (!Array.isArray(l.items)) return null;
+    const lid = id(l.id, 'L', layoutSeen);
+    if (typeof l.id === 'string' && !ID_RE.test(l.id) && !layoutIds.has(l.id)) layoutIds.set(l.id, lid);
+    const name = str(l.name, 200, 'Layout') || 'Layout';
+    const layoutDirty = dirty;
+    const itemSeen = new Set(), noteSeen = new Set(), measureSeen = new Set();
+    const items = entries(l.items, it => {
+      const f = floor(it.f); if (f === undefined) return null;
+      const x = num(it.x, XY_MIN, XY_MAX), y = num(it.y, XY_MIN, XY_MAX); if (x === undefined || y === undefined) return null;
+      let ref = customIds.get(it.ref) || it.ref;
+      if (typeof ref !== 'string' || !ID_RE.test(ref)) ref = flag('box');
+      const D = lookup(ref);
+      const out = {
+        id: id(it.id, 'i', itemSeen), ref, f, x, y,
+        w: num(it.w, SIZE_MIN, SIZE_MAX, D.w), d: num(it.d, SIZE_MIN, SIZE_MAX, D.d), h: num(it.h, SIZE_MIN, SIZE_MAX, D.h),
+        rot: rot(it.rot), color: colour(it.color, D.color), status: oneOf(it.status, statuses, 'consider'),
+        price: price(it.price), link: str(it.link, 2000), notes: str(it.notes, 2000), locked: it.locked === true, measured: it.measured === true,
+      };
+      if (it.name !== undefined && it.name !== '') out.name = str(it.name, 200);
+      return out;
+    });
+    const notes = entries(l.notes, n => {
+      const f = floor(n.f), x = num(n.x, XY_MIN, XY_MAX), y = num(n.y, XY_MIN, XY_MAX);
+      if (f === undefined || x === undefined || y === undefined) return null;
+      return { id: id(n.id, 'n', noteSeen), f, x, y, kind: oneOf(n.kind, kinds, 'note'), text: str(n.text, 2000) };
+    });
+    const measures = entries(l.measures, m => {
+      const f = floor(m.f), c = ['x1', 'y1', 'x2', 'y2'].map(k => num(m[k], XY_MIN, XY_MAX));
+      if (f === undefined || c.includes(undefined)) return null;
+      return { id: id(m.id, 'm', measureSeen), f, x1: c[0], y1: c[1], x2: c[2], y2: c[3] };
+    });
+    dirty = layoutDirty;
+    return { id: lid, name, items, notes, measures };
+  });
+  if (!layouts.length) return null;
+
+  const defaults = defaultSettings();
+  dirty = false;
+  const st = isObj(raw.settings) ? raw.settings : raw.settings === undefined ? {} : flag({});
+  const wallsIn = isObj(st.walls) ? st.walls : st.walls === undefined ? {} : flag({});
+  const walls = Object.fromEntries(PLAN.map(F => [F.id, colour(wallsIn[F.id], defaults.walls[F.id])]));
+  const settings = { walls, floorFinish: str(st.floorFinish, 200, defaults.floorFinish) || defaults.floorFinish };
+  if (dirty) repaired++;
+  dirty = false;
+  const name = str(raw.name, 200, '19 Stratford Road');
+  let active = layoutIds.get(raw.active) || raw.active;
+  if (!layouts.some(l => l.id === active)) active = layouts[0].id;
+  if (raw.version !== 2 || dirty) repaired++;
+  return { project: { version: 2, name, custom, active, layouts, settings }, repaired };
+}
+/* True when the document has at least one usable layout (after repair). */
+const validProject = p => !!normalise(p);
+
+/* Read the saved project. Damaged entries are repaired, never a reason to throw the project away;
+ * a save that cannot be read at all is copied to a ':corrupt-<time>' key before anything replaces it.
+ * Returns {project, changed, notice}: changed means it differs from what is stored (save it),
+ * notice is a message to show once the UI is up. */
 function loadProject() {
-  try {
-    const raw = JSON.parse(localStorage.getItem(STORE_KEY) || 'null');
-    if (validProject(raw)) return normalise(raw);
-  } catch { /* storage unavailable */ }
+  let text = null, notice = '';
+  try { text = localStorage.getItem(STORE_KEY); } catch { /* storage unavailable */ }
+  if (text != null) {
+    let res = null;
+    try { res = normalise(JSON.parse(text)); } catch { /* unreadable */ }
+    if (res) return { project: res.project, changed: res.repaired > 0, notice: res.repaired ? `Some damaged entries were repaired (${res.repaired})` : '' };
+    try { localStorage.setItem(STORE_KEY + ':corrupt-' + Date.now(), text); notice = 'Your saved project could not be read, so a backup copy was kept and the starting layout opened'; }
+    catch { return { project: defaultProject(), changed: false, notice: 'Your saved project could not be read and no backup could be made – it stays untouched until you make a change' }; }
+  }
   const p = defaultProject();
   try {
     const old = JSON.parse(localStorage.getItem(LEGACY_KEY) || 'null');
@@ -111,17 +237,25 @@ function loadProject() {
       if (items.length) { p.layouts.unshift({ id: 'L0', name: 'My saved layout (v1)', items, notes: p.layouts[0].notes.map(n => ({ ...n, id: uid('n') })), measures: [] }); p.active = 'L0'; }
     }
   } catch { /* ignore */ }
-  return p;
+  return { project: p, changed: true, notice };
 }
 
 let saveTimer = 0;
+function writeSave() {
+  saveTimer = 0;
+  try { localStorage.setItem(STORE_KEY, JSON.stringify(S.project)); setSaveState('saved'); }
+  catch { setSaveState('local'); }
+}
 function save() {
   clearTimeout(saveTimer);
   setSaveState('saving');
-  saveTimer = setTimeout(() => {
-    try { localStorage.setItem(STORE_KEY, JSON.stringify(S.project)); setSaveState('saved'); }
-    catch { setSaveState('local'); }
-  }, 250);
+  saveTimer = setTimeout(writeSave, 250);
+}
+/* Write a pending debounced save straight away (page hidden or closing). */
+function flushSave() {
+  if (!saveTimer) return;
+  clearTimeout(saveTimer);
+  writeSave();
 }
 
 /* ---------- undo / redo ---------- */

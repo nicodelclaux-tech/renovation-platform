@@ -2,7 +2,8 @@
  * Boot.
  * ------------------------------------------------------------------------- */
 function boot() {
-  S.project = loadProject();
+  const loaded = loadProject();
+  S.project = loaded.project;
   try { Object.assign(S.view, JSON.parse(localStorage.getItem(STORE_KEY + ':view') || '{}')); } catch { }
   S.view.underlay = false;
   buildRasters();
@@ -11,7 +12,10 @@ function boot() {
   $('fileIn').onchange = e => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; };
   $('wallColor').value = S.project.settings.walls[PLAN[S.view.floor].id] || '#efebe4';
   renderAll();
-  save();
+  if (loaded.changed) save();
+  if (loaded.notice) toast(loaded.notice);
+  addEventListener('pagehide', flushSave);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') flushSave(); });
   // theme follows the viewer's setting
   const retheme = () => { baseKey = ''; renderPlan(); applyTheme3d(); MATS.clear(); if (V3.ready) mark3d(true); };
   new MutationObserver(retheme).observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });

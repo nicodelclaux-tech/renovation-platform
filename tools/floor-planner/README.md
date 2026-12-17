@@ -37,6 +37,7 @@ three.js included, is inside the file. Work is saved in the browser.
 
 ```sh
 node build.mjs          # writes stratford-road-planner.html
+node tests/run.mjs      # Playwright regression tests against the built file
 ```
 
 `src/` holds the shell (`index.html`), `styles.css`, `plan-data.json`, the
