@@ -99,6 +99,10 @@ function migrateLegacy(pieces) {
 const ID_RE = /^[A-Za-z0-9_:.-]{1,64}$/;
 const COLOUR_RE = /^#[0-9a-fA-F]{6}$/;
 const XY_MIN = -5000, XY_MAX = 10000, SIZE_MIN = 1, SIZE_MAX = 2000;
+/* String caps shared by the loader and the inputs that write these fields (maxlength). */
+const NAME_MAX = 200, TEXT_MAX = 2000;
+/* `base` + `suffix`, with the base shortened so the whole name stays within NAME_MAX. */
+const suffixName = (base, suffix) => String(base).slice(0, NAME_MAX - suffix.length) + suffix;
 function normalise(raw) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.layouts)) return null;
   const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -151,7 +155,7 @@ function normalise(raw) {
     const cid = id(c.id, 'c:', customSeen);
     if (typeof c.id === 'string' && !ID_RE.test(c.id) && !customIds.has(c.id)) customIds.set(c.id, cid);
     return {
-      id: cid, name: str(c.name, 200, 'Custom piece') || 'Custom piece', cat: oneOf(c.cat, cats, 'other'), shape: oneOf(c.shape, shapes, 'cabinet'),
+      id: cid, name: str(c.name, NAME_MAX, 'Custom piece') || 'Custom piece', cat: oneOf(c.cat, cats, 'other'), shape: oneOf(c.shape, shapes, 'cabinet'),
       w: num(c.w, SIZE_MIN, SIZE_MAX, 100), d: num(c.d, SIZE_MIN, SIZE_MAX, 50), h: num(c.h, SIZE_MIN, SIZE_MAX, 75), color: colour(c.color, '#b9b3a6'),
       extra: isObj(c.extra) ? Object.fromEntries(Object.entries(c.extra).filter(([k, v]) => /^[A-Za-z]{1,32}$/.test(k) && (typeof v === 'boolean' || Number.isFinite(v)))) : {},
       own: false, custom: true,
@@ -165,7 +169,7 @@ function normalise(raw) {
     if (!Array.isArray(l.items)) return null;
     const lid = id(l.id, 'L', layoutSeen);
     if (typeof l.id === 'string' && !ID_RE.test(l.id) && !layoutIds.has(l.id)) layoutIds.set(l.id, lid);
-    const name = str(l.name, 200, 'Layout') || 'Layout';
+    const name = str(l.name, NAME_MAX, 'Layout') || 'Layout';
     const layoutDirty = dirty;
     const itemSeen = new Set(), noteSeen = new Set(), measureSeen = new Set();
     const items = entries(l.items, it => {
@@ -178,15 +182,15 @@ function normalise(raw) {
         id: id(it.id, 'i', itemSeen), ref, f, x, y,
         w: num(it.w, SIZE_MIN, SIZE_MAX, D.w), d: num(it.d, SIZE_MIN, SIZE_MAX, D.d), h: num(it.h, SIZE_MIN, SIZE_MAX, D.h),
         rot: rot(it.rot), color: colour(it.color, D.color), status: oneOf(it.status, statuses, 'consider'),
-        price: price(it.price), link: str(it.link, 2000), notes: str(it.notes, 2000), locked: it.locked === true, measured: it.measured === true,
+        price: price(it.price), link: str(it.link, TEXT_MAX), notes: str(it.notes, TEXT_MAX), locked: it.locked === true, measured: it.measured === true,
       };
-      if (it.name !== undefined && it.name !== '') out.name = str(it.name, 200);
+      if (it.name !== undefined && it.name !== '') out.name = str(it.name, NAME_MAX);
       return out;
     });
     const notes = entries(l.notes, n => {
       const f = floor(n.f), x = num(n.x, XY_MIN, XY_MAX), y = num(n.y, XY_MIN, XY_MAX);
       if (f === undefined || x === undefined || y === undefined) return null;
-      return { id: id(n.id, 'n', noteSeen), f, x, y, kind: oneOf(n.kind, kinds, 'note'), text: str(n.text, 2000) };
+      return { id: id(n.id, 'n', noteSeen), f, x, y, kind: oneOf(n.kind, kinds, 'note'), text: str(n.text, TEXT_MAX) };
     });
     const measures = entries(l.measures, m => {
       const f = floor(m.f), c = ['x1', 'y1', 'x2', 'y2'].map(k => num(m[k], XY_MIN, XY_MAX));
@@ -203,17 +207,15 @@ function normalise(raw) {
   const st = isObj(raw.settings) ? raw.settings : raw.settings === undefined ? {} : flag({});
   const wallsIn = isObj(st.walls) ? st.walls : st.walls === undefined ? {} : flag({});
   const walls = Object.fromEntries(PLAN.map(F => [F.id, colour(wallsIn[F.id], defaults.walls[F.id])]));
-  const settings = { walls, floorFinish: str(st.floorFinish, 200, defaults.floorFinish) || defaults.floorFinish };
+  const settings = { walls, floorFinish: str(st.floorFinish, NAME_MAX, defaults.floorFinish) || defaults.floorFinish };
   if (dirty) repaired++;
   dirty = false;
-  const name = str(raw.name, 200, '19 Stratford Road');
+  const name = str(raw.name, NAME_MAX, '19 Stratford Road');
   let active = layoutIds.get(raw.active) || raw.active;
   if (!layouts.some(l => l.id === active)) active = layouts[0].id;
   if (raw.version !== 2 || dirty) repaired++;
   return { project: { version: 2, name, custom, active, layouts, settings }, repaired };
 }
-/* True when the document has at least one usable layout (after repair). */
-const validProject = p => !!normalise(p);
 
 /* Read the saved project. Damaged entries are repaired, never a reason to throw the project away;
  * a save that cannot be read at all is copied to a ':corrupt-<time>' key before anything replaces it.

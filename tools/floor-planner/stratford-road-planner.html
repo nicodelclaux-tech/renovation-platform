@@ -4622,6 +4622,10 @@ function migrateLegacy(pieces) {
 const ID_RE = /^[A-Za-z0-9_:.-]{1,64}$/;
 const COLOUR_RE = /^#[0-9a-fA-F]{6}$/;
 const XY_MIN = -5000, XY_MAX = 10000, SIZE_MIN = 1, SIZE_MAX = 2000;
+/* String caps shared by the loader and the inputs that write these fields (maxlength). */
+const NAME_MAX = 200, TEXT_MAX = 2000;
+/* `base` + `suffix`, with the base shortened so the whole name stays within NAME_MAX. */
+const suffixName = (base, suffix) => String(base).slice(0, NAME_MAX - suffix.length) + suffix;
 function normalise(raw) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.layouts)) return null;
   const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -4674,7 +4678,7 @@ function normalise(raw) {
     const cid = id(c.id, 'c:', customSeen);
     if (typeof c.id === 'string' && !ID_RE.test(c.id) && !customIds.has(c.id)) customIds.set(c.id, cid);
     return {
-      id: cid, name: str(c.name, 200, 'Custom piece') || 'Custom piece', cat: oneOf(c.cat, cats, 'other'), shape: oneOf(c.shape, shapes, 'cabinet'),
+      id: cid, name: str(c.name, NAME_MAX, 'Custom piece') || 'Custom piece', cat: oneOf(c.cat, cats, 'other'), shape: oneOf(c.shape, shapes, 'cabinet'),
       w: num(c.w, SIZE_MIN, SIZE_MAX, 100), d: num(c.d, SIZE_MIN, SIZE_MAX, 50), h: num(c.h, SIZE_MIN, SIZE_MAX, 75), color: colour(c.color, '#b9b3a6'),
       extra: isObj(c.extra) ? Object.fromEntries(Object.entries(c.extra).filter(([k, v]) => /^[A-Za-z]{1,32}$/.test(k) && (typeof v === 'boolean' || Number.isFinite(v)))) : {},
       own: false, custom: true,
@@ -4688,7 +4692,7 @@ function normalise(raw) {
     if (!Array.isArray(l.items)) return null;
     const lid = id(l.id, 'L', layoutSeen);
     if (typeof l.id === 'string' && !ID_RE.test(l.id) && !layoutIds.has(l.id)) layoutIds.set(l.id, lid);
-    const name = str(l.name, 200, 'Layout') || 'Layout';
+    const name = str(l.name, NAME_MAX, 'Layout') || 'Layout';
     const layoutDirty = dirty;
     const itemSeen = new Set(), noteSeen = new Set(), measureSeen = new Set();
     const items = entries(l.items, it => {
@@ -4701,15 +4705,15 @@ function normalise(raw) {
         id: id(it.id, 'i', itemSeen), ref, f, x, y,
         w: num(it.w, SIZE_MIN, SIZE_MAX, D.w), d: num(it.d, SIZE_MIN, SIZE_MAX, D.d), h: num(it.h, SIZE_MIN, SIZE_MAX, D.h),
         rot: rot(it.rot), color: colour(it.color, D.color), status: oneOf(it.status, statuses, 'consider'),
-        price: price(it.price), link: str(it.link, 2000), notes: str(it.notes, 2000), locked: it.locked === true, measured: it.measured === true,
+        price: price(it.price), link: str(it.link, TEXT_MAX), notes: str(it.notes, TEXT_MAX), locked: it.locked === true, measured: it.measured === true,
       };
-      if (it.name !== undefined && it.name !== '') out.name = str(it.name, 200);
+      if (it.name !== undefined && it.name !== '') out.name = str(it.name, NAME_MAX);
       return out;
     });
     const notes = entries(l.notes, n => {
       const f = floor(n.f), x = num(n.x, XY_MIN, XY_MAX), y = num(n.y, XY_MIN, XY_MAX);
       if (f === undefined || x === undefined || y === undefined) return null;
-      return { id: id(n.id, 'n', noteSeen), f, x, y, kind: oneOf(n.kind, kinds, 'note'), text: str(n.text, 2000) };
+      return { id: id(n.id, 'n', noteSeen), f, x, y, kind: oneOf(n.kind, kinds, 'note'), text: str(n.text, TEXT_MAX) };
     });
     const measures = entries(l.measures, m => {
       const f = floor(m.f), c = ['x1', 'y1', 'x2', 'y2'].map(k => num(m[k], XY_MIN, XY_MAX));
@@ -4726,17 +4730,15 @@ function normalise(raw) {
   const st = isObj(raw.settings) ? raw.settings : raw.settings === undefined ? {} : flag({});
   const wallsIn = isObj(st.walls) ? st.walls : st.walls === undefined ? {} : flag({});
   const walls = Object.fromEntries(PLAN.map(F => [F.id, colour(wallsIn[F.id], defaults.walls[F.id])]));
-  const settings = { walls, floorFinish: str(st.floorFinish, 200, defaults.floorFinish) || defaults.floorFinish };
+  const settings = { walls, floorFinish: str(st.floorFinish, NAME_MAX, defaults.floorFinish) || defaults.floorFinish };
   if (dirty) repaired++;
   dirty = false;
-  const name = str(raw.name, 200, '19 Stratford Road');
+  const name = str(raw.name, NAME_MAX, '19 Stratford Road');
   let active = layoutIds.get(raw.active) || raw.active;
   if (!layouts.some(l => l.id === active)) active = layouts[0].id;
   if (raw.version !== 2 || dirty) repaired++;
   return { project: { version: 2, name, custom, active, layouts, settings }, repaired };
 }
-/* True when the document has at least one usable layout (after repair). */
-const validProject = p => !!normalise(p);
 
 /* Read the saved project. Damaged entries are repaired, never a reason to throw the project away;
  * a save that cannot be read at all is copied to a ':corrupt-<time>' key before anything replaces it.
@@ -5038,18 +5040,49 @@ function floorMarkup(F, opts = {}) {
   return s;
 }
 
-/* Room names and sizes (drawn above the furniture by the exports); `halo` gives them a paper-coloured outline so they stay legible over furniture. */
-function roomLabels(F, k = 1, halo) {
-  const hs = halo ? `;paint-order:stroke;stroke:${halo};stroke-width:${3 * k}px;stroke-linejoin:round` : '';
-  let s = '';
+/* "10.86 × 4.26 m" → "10.86 × 4.26 m · 46.3 m²" */
+function dimsText(dims) {
+  const m = /([\d.]+) × ([\d.]+)/.exec(dims || '');
+  return dims ? dims + (m ? ` · ${(m[1] * m[2]).toFixed(1)} m²` : '') : '';
+}
+/* Room labels placed clear of note pins, shared by the plan and the exports. `lines(l)` gives each
+ * label's text lines as [cls, text, font, size px, baseline offset px] (font at size px, k world units
+ * per pixel). A label that touches a pin moves to the nearest spot that keeps its centre in its room
+ * and clears the pins and the labels placed so far. Returns {placed: [{l, lines, dx, dy}], taken}:
+ * taken holds the pin and label boxes, so later labels (items) can avoid them. */
+function placeRoomLabels(F, k, pins, lines) {
+  const taken = [...pins], placed = [];
   for (const l of F.labels) {
-    const dims = l.dims ? l.dims : '';
-    const m = /([\d.]+) × ([\d.]+)/.exec(dims);
-    const area = m ? ` · ${(m[1] * m[2]).toFixed(1)} m²` : '';
-    s += `<text class="rl" x="${l.x}" y="${l.y - (dims ? 4 * k : -4 * k)}" style="font-size:${13 * k}px${hs}">${esc(l.n)}</text>`;
-    if (dims) s += `<text class="rs" x="${l.x}" y="${l.y + 9 * k}" style="font-size:${9.5 * k}px${hs}">${esc(dims + area)}</text>`;
+    const ls = lines(l);
+    const boxes = (dx, dy) => ls.map(([, t, font, , oy]) => labelBox(t, font, l.x + dx, l.y + oy * k + dy, k));
+    const room = l.area >= 0 && F.areas[l.area] ? F.areas[l.area].p : null;
+    const fits = (dx, dy) => boxes(dx, dy).every(b => !taken.some(p => boxesHit(b, p)) && (!room || pointInPoly((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, room)));
+    let dx = 0, dy = 0;
+    if (pins.length && boxes(0, 0).some(b => pins.some(p => boxesHit(b, p)))) {
+      search: for (const sx of [0, 1, -1, 2, -2]) for (const sy of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8]) {
+        if ((sx || sy) && fits(sx * 20 * k, sy * 12 * k)) { dx = sx * 20 * k; dy = sy * 12 * k; break search; }
+      }
+    }
+    taken.push(...boxes(dx, dy));
+    placed.push({ l, lines: ls, dx, dy });
   }
-  return s;
+  return { placed, taken };
+}
+/* The box a note pin (drawn `k` world units per pixel) covers around its tip at (x, y). */
+const pinBox = (n, k) => [n.x - 13 * k, n.y - 34 * k, n.x + 13 * k, n.y + k];
+/* Room names and sizes as drawn by the exports (above the furniture, clear of the note pins drawn
+ * unscaled at `pins`); `halo` gives them a paper-coloured outline so they stay legible over furniture.
+ * Returns {svg, taken} (taken: see placeRoomLabels). */
+function roomLabels(F, k = 1, halo, pins = []) {
+  const hs = halo ? `;paint-order:stroke;stroke:${halo};stroke-width:${3 * k}px;stroke-linejoin:round` : '';
+  const RL = '700 13px Manrope,system-ui,sans-serif', RS = '500 9.5px Manrope,system-ui,sans-serif';
+  const { placed, taken } = placeRoomLabels(F, k, pins, l => l.dims
+    ? [['rl', l.n, RL, 13, -4], ['rs', dimsText(l.dims), RS, 9.5, 9]]
+    : [['rl', l.n, RL, 13, 4]]);
+  let svg = '';
+  for (const { l, lines, dx, dy } of placed) for (const [cls, t, , px, oy] of lines)
+    svg += `<text class="${cls}" x="${l.x + dx}" y="${l.y + oy * k + dy}" style="font-size:${px * k}px${hs}">${esc(t)}</text>`;
+  return { svg, taken };
 }
 
 function itemMarkup(it, o = {}) {
@@ -5230,32 +5263,16 @@ function renderDynamic() {
   // note pins (drawn on top of everything) are obstacles: a room label under one moves to the
   // nearest clear spot within its room; item labels under one are hidden
   const F = PLAN[S.view.floor];
-  const pins = layout().notes.filter(n => n.f === S.view.floor).map(n => [n.x - 13 * k, n.y - 34 * k, n.x + 13 * k, n.y + k]);
+  const pins = layout().notes.filter(n => n.f === S.view.floor).map(n => pinBox(n, k));
   // room labels (screen-size text); they always show and their boxes block item labels
   let lab = '';
-  const taken = [...pins];
   const RL = '700 12px Manrope,system-ui,sans-serif', RS = '500 10.5px Manrope,system-ui,sans-serif', IL = '700 10.5px Manrope,system-ui,sans-serif';
-  for (const l of F.labels) {
-    const m = /([\d.]+) × ([\d.]+)/.exec(l.dims), area = m ? ` · ${(m[1] * m[2]).toFixed(1)} m²` : '';
-    const big = l.dims && cam.s > 0.25, sub = big ? l.dims + area : '';
-    const boxes = (dx, dy) => {
-      const b = [labelBox(l.n, RL, l.x + dx, l.y - (big ? 3 * k : -4 * k) + dy, k)];
-      if (big) b.push(labelBox(sub, RS, l.x + dx, l.y + 12 * k + dy, k));
-      return b;
-    };
-    // a moved label keeps its centre in its room and clears the pins and the room labels placed so far
-    const room = l.area >= 0 && F.areas[l.area] ? F.areas[l.area].p : null;
-    const fits = (dx, dy) => boxes(dx, dy).every(b => !taken.some(p => boxesHit(b, p)) && (!room || pointInPoly((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, room)));
-    let dx = 0, dy = 0;
-    if (pins.length && boxes(0, 0).some(b => pins.some(p => boxesHit(b, p)))) {
-      search: for (const sx of [0, 1, -1, 2, -2]) for (const sy of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8]) {
-        if ((sx || sy) && fits(sx * 20 * k, sy * 12 * k)) { dx = sx * 20 * k; dy = sy * 12 * k; break search; }
-      }
-    }
-    lab += `<text class="rl" x="${l.x + dx}" y="${l.y - (big ? 3 * k : -4 * k) + dy}" style="font-size:${12 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(l.n)}</text>`;
-    if (big) lab += `<text class="rs" x="${l.x + dx}" y="${l.y + 12 * k + dy}" style="font-size:${10.5 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(sub)}</text>`;
-    taken.push(...boxes(dx, dy));
-  }
+  const big = cam.s > 0.25;
+  const { placed, taken } = placeRoomLabels(F, k, pins, l => l.dims && big
+    ? [['rl', l.n, RL, 12, -3], ['rs', dimsText(l.dims), RS, 10.5, 12]]
+    : [['rl', l.n, RL, 12, 4]]);
+  for (const { l, lines, dx, dy } of placed) for (const [cls, t, , px, oy] of lines)
+    lab += `<text class="${cls}" x="${l.x + dx}" y="${l.y + oy * k + dy}" style="font-size:${px * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(t)}</text>`;
   // item labels: hovered and selected pieces always; the rest by size, largest first, and only
   // where they clear the room labels and the item labels already placed
   if (S.view.labels) {
@@ -5396,6 +5413,7 @@ function setupPlan() {
   svg.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
   svg.addEventListener('drop', e => {
     e.preventDefault();
+    blurInspector();   // a focused note or field commits its own step before the piece is added
     const ref = e.dataTransfer.getData('text/x-ref'); if (!ref) return;
     const [x, y] = screenToWorld(e); addItem(ref, x, y);
   });
@@ -5432,11 +5450,11 @@ function onDown(e) {
     return;
   }
   const [wx, wy] = screenToWorld(e);
-  if (e.button === 1 || spaceDown || S.view.tool === 'pan' || (e.button === 0 && e.pointerType === 'touch' && false)) {
+  if (e.button === 1 || spaceDown || S.view.tool === 'pan') {
     drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, cam0: { ...cam } }; svg.classList.add('panning'); return;
   }
   if (e.button !== 0) return;
-  const hit = hitInfo(e);
+  const hit = downHit;
   if (S.view.tool === 'measure' && !hit.handle) {
     const [x, y] = snapPoint(wx, wy, e);
     drag = { kind: 'measure', x1: x, y1: y, x2: x, y2: y }; return;
@@ -5755,7 +5773,8 @@ function loop3d(t) {
   requestAnimationFrame(loop3d);
   if (!V3.visible) { V3.lastT = t; return; }
   sync3d();
-  if (V3.wantFrame && !V3.walk) frame3d();
+  // never mid-drag: the drag ray comes from this camera (the re-frame waits for the release)
+  if (V3.wantFrame && !V3.walk && !V3.drag) frame3d();
   const dt = Math.min(0.05, (t - V3.lastT) / 1000); V3.lastT = t;
   if (V3.walk) walkStep(dt);
   else {
@@ -5783,8 +5802,9 @@ function buildBuilding() {
   V3.sun.target.position.copy(c); V3.sun.position.set(c.x + 9, c.y + 18, c.z + 7);
   V3.needRender = true;
 }
-/* One floor's slab, finishes, joinery, walls and openings, at floor level 0. */
-function floorGroup(fi, cutaway) {
+/* One floor's slab, finishes, joinery, walls and openings, at floor level 0. `light` ignores the UI
+ * theme (exports always use the light palette). */
+function floorGroup(fi, cutaway, light) {
   const FM = floorMats();
   const F = PLAN[fi], grp = new THREE.Group();
   const wallH = cutaway ? 1.1 : F.ceil / 100;
@@ -5811,7 +5831,7 @@ function floorGroup(fi, cutaway) {
   }
   // walls
   const wc = (S.project.settings.walls || {})[F.id] || '#efebe4';
-  const wallMats = [mat(isDark() ? '#3a4048' : '#2b2f34', { roughness: 0.9 }), mat(wc, { roughness: 0.92 })];
+  const wallMats = [mat(!light && isDark() ? '#3a4048' : '#2b2f34', { roughness: 0.9 }), mat(wc, { roughness: 0.92 })];
   for (const g of F.walls) {
     const sh = new THREE.Shape(shapeFrom(g[0], fi));
     for (const hole of g.slice(1)) sh.holes.push(new THREE.Path(shapeFrom(hole, fi)));
@@ -6079,11 +6099,11 @@ function buildFurniture() {
 /* Everything on show: the building and the furniture (pieces can sit outside the slab). */
 function shownBox() { return new THREE.Box3().setFromObject(V3.building).union(new THREE.Box3().setFromObject(V3.furniture)); }
 
-/* Place `camera` on `dir` from the box centre, at the nearest distance where every corner of the box
- * fits both the vertical and the horizontal field of view, with `margin` to spare. */
 /* Near plane scaled with the viewing distance, so floor finishes 3 mm above the slab don't z-fight from afar. */
 const nearFor = dist => clamp(dist / 200, 0.05, 0.5);
 const VIEW_DIR = new THREE.Vector3(0.42, 1.05, 0.62).normalize();
+/* Place `camera` on `dir` from the box centre, at the nearest distance where every corner of the box
+ * fits both the vertical and the horizontal field of view, with `margin` to spare. */
 function fitCamera(camera, box, dir = VIEW_DIR, margin = 1.08) {
   const c = box.getCenter(new THREE.Vector3()), d = dir.clone().normalize();
   const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), d).normalize(), up = new THREE.Vector3().crossVectors(d, right);
@@ -6195,7 +6215,7 @@ function exportScene() {
   const root = new THREE.Group(); root.name = 'House';
   PLAN.forEach((F, fi) => {
     const fl = new THREE.Group(); fl.name = F.name + ' floor'; fl.position.y = ELEV[fi];
-    const b = floorGroup(fi, false); b.name = 'Building'; fl.add(b);
+    const b = floorGroup(fi, false, true); b.name = 'Building'; fl.add(b);
     const fu = new THREE.Group(); fu.name = 'Furniture';
     for (const it of layout().items) if (it.f === fi) fu.add(pieceGroup(it, 0));
     fl.add(fu); root.add(fl);
@@ -6250,15 +6270,22 @@ function floorSVG(f, o = {}) {
   s += `<style>${planCss(P, pre)}</style><defs>${planDefs(pre)}</defs>`;
   s += px(floorMarkup(F, { grid: false }));
   s += `<g class="items">${px(items.map(it => itemMarkup(it)).join(''))}</g>`;
-  for (const it of items) {
-    if (isRug(it) || Math.min(it.w, it.d) < 30) continue;
+  // as on screen: room labels move off the note pins (drawn unscaled), and item labels, largest
+  // piece first, show only where they clear the pins, the room labels and each other
+  const notes = o.notes === false ? [] : layout().notes.filter(n => n.f === f);
+  const rooms = roomLabels(F, 1.7, P.paper, notes.map(n => pinBox(n, 1)));
+  const taken = rooms.taken, IL = '700 10px Manrope,system-ui,sans-serif';
+  for (const it of items.filter(it => !isRug(it) && Math.min(it.w, it.d) >= 30).sort((a, b) => b.w * b.d - a.w * a.d)) {
     const c = it.color || def(it.ref).color, light = luma(c) > 0.55, name = itemName(it), max = Math.max(it.w, it.d) / 6.5;
-    s += `<text class="il" x="${Number(it.x)}" y="${Number(it.y) + 3}" style="font-size:10px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.8)' : 'rgba(0,0,0,.5)'};stroke-width:2.2px">${esc(name.length > max ? name.slice(0, max) + '…' : name)}</text>`;
+    const t = name.length > max ? name.slice(0, max) + '…' : name, box = labelBox(t, IL, Number(it.x), Number(it.y) + 3, 1);
+    if (taken.some(b => boxesHit(b, box))) continue;
+    taken.push(box);
+    s += `<text class="il" x="${Number(it.x)}" y="${Number(it.y) + 3}" style="font-size:10px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.8)' : 'rgba(0,0,0,.5)'};stroke-width:2.2px">${esc(t)}</text>`;
   }
-  s += `<g class="roomlabels">${roomLabels(F, 1.7, P.paper)}</g>`;
-  if (o.notes !== false) layout().notes.filter(n => n.f === f).forEach((n, i) => {
+  s += `<g class="roomlabels">${rooms.svg}</g>`;
+  notes.forEach((n, i) => {
     const col = NOTE_COLOURS[n.kind] || NOTE_COLOURS.note;
-    s += `<g transform="translate(${Number(n.x)} ${Number(n.y)})"><path d="M0 0C-9-11-12-15-12-21A12 12 0 1 1 12-21C12-15 9-11 0 0Z" fill="${esc(col)}" stroke="#fff" stroke-width="2"/><text x="0" y="-17" text-anchor="middle" fill="#fff" style="font:800 11px Manrope,Helvetica,sans-serif">${i + 1}</text></g>`;
+    s += `<g class="pin" transform="translate(${Number(n.x)} ${Number(n.y)})"><path d="M0 0C-9-11-12-15-12-21A12 12 0 1 1 12-21C12-15 9-11 0 0Z" fill="${esc(col)}" stroke="#fff" stroke-width="2"/><text x="0" y="-17" text-anchor="middle" fill="#fff" style="font:800 11px Manrope,Helvetica,sans-serif">${i + 1}</text></g>`;
   });
   for (const m of layout().measures.filter(m => m.f === f)) {
     const len = Math.hypot(m.x2 - m.x1, m.y2 - m.y1), mx = (m.x1 + m.x2) / 2, my = (m.y1 + m.y2) / 2;
@@ -6423,11 +6450,15 @@ async function export3dPNG(w = 1920, h = 1080) {
   fitCamera(cam, shownBox(), V3.framed && !V3.walk ? V3.camera.position.clone().sub(V3.controls.target) : undefined);
   const size = r.getSize(new THREE.Vector2()), pr = r.getPixelRatio(), sel = V3.selBox;
   if (sel) sel.visible = false;
-  r.setPixelRatio(1); r.setSize(w, h, false); r.render(V3.scene, cam);
-  const blob = canvasBlob(r.domElement); // the bitmap is copied now, before the size is restored
-  r.setPixelRatio(pr); r.setSize(size.x, size.y, false);
-  if (sel) sel.visible = true;
-  V3.needRender = true;
+  let blob;
+  try {
+    r.setPixelRatio(1); r.setSize(w, h, false); r.render(V3.scene, cam);
+    blob = canvasBlob(r.domElement); // the bitmap is copied now, before the size is restored
+  } finally {
+    r.setPixelRatio(pr); r.setSize(size.x, size.y, false);
+    if (sel) sel.visible = true;
+    V3.needRender = true;
+  }
   saveFile(`${baseName()}-3d.png`, await blob);
 }
 const rugsReady = g => { const out = []; g.traverse(o => { for (const m of [].concat(o.material || [])) if (m.userData.ready) out.push(m.userData.ready); }); return out; };
@@ -6489,7 +6520,7 @@ function mergeLayouts(p) {
     const remap = new Map();
     for (const c of p.custom || []) { const n = uid('c:'); remap.set(c.id, n); S.project.custom.push({ ...JSON.parse(JSON.stringify(c)), id: n }); }
     for (const l of p.layouts) {
-      const c = JSON.parse(JSON.stringify(l)); c.id = uid('L'); c.name = l.name + ' (imported)';
+      const c = JSON.parse(JSON.stringify(l)); c.id = uid('L'); c.name = suffixName(l.name, ' (imported)');
       for (const i of c.items) if (remap.has(i.ref)) i.ref = remap.get(i.ref);
       S.project.layouts.push(c); S.project.active = c.id;
     }
@@ -6501,11 +6532,11 @@ function repairedToast(res) { if (res.repaired) toast(`Some damaged entries were
 async function importFile(file) {
   try {
     const p = JSON.parse(await file.text());
-    if (p && p.version === 1 && Array.isArray(p.pieces)) { const items = migrateLegacy(p.pieces); change('Import layout', () => { S.project.layouts.push({ id: uid('L'), name: String(p.name || 'Imported').slice(0, 195) + ' (v1)', items, notes: [], measures: [] }); S.project.active = S.project.layouts[S.project.layouts.length - 1].id; }); toast('Imported version 1 layout'); return; }
+    if (p && p.version === 1 && Array.isArray(p.pieces)) { const items = migrateLegacy(p.pieces); change('Import layout', () => { S.project.layouts.push({ id: uid('L'), name: suffixName(p.name || 'Imported', ' (v1)'), items, notes: [], measures: [] }); S.project.active = S.project.layouts[S.project.layouts.length - 1].id; }); toast('Imported version 1 layout'); return; }
     const res = normalise(p); if (!res) throw 0;
     const q = res.project;
     const choice = await choiceDialog('Open this project?', `“${q.name}” has ${q.layouts.length} ${q.layouts.length === 1 ? 'layout' : 'layouts'}. Replace everything in your project with it, or add its layouts alongside yours?`, [['add', 'Add as new layouts'], ['replace', 'Replace my project', true]]);
-    if (choice === 'replace') change('Open project', () => { S.project = q; S.sel.clear(); });
+    if (choice === 'replace') { change('Open project', () => { S.project = q; S.sel.clear(); }); afterHistory(); renderAll(); }
     else if (choice === 'add') mergeLayouts(q);
     else return;
     repairedToast(res);
@@ -6654,11 +6685,17 @@ function setFloor(i) {
   autoFrame3d();
   $('wallColor').value = (S.project.settings.walls || {})[PLAN[i].id] || '#efebe4';
 }
-/* After undo/redo replaced the project: settings outside the plan (wall colours) may differ. */
+/* After S.project was replaced (undo/redo, Open project, reset): settings outside the plan (wall
+ * colours) may differ, and a restored empty note is selected again so it is dropped once left. */
 function afterHistory() {
   $('wallColor').value = (S.project.settings.walls || {})[PLAN[S.view.floor].id] || '#efebe4';
   clearMats();
   if (V3.ready) mark3d(true);
+  const empty = layout().notes.find(n => n.id !== S.selNote && !(n.text || '').trim());
+  if (empty) {
+    if (empty.f !== S.view.floor) setFloor(empty.f);
+    S.selNote = empty.id; S.sel.clear(); S.selMeasure = null;
+  }
 }
 function setMode(m) {
   S.view.mode = m;
@@ -6806,7 +6843,7 @@ function itemPanel(it) {
   const gaps = sideGaps(it, 600);
   const g = v => v === Infinity || v > 600 ? '–' : Math.round(v) + ' cm';
   return `<div class="ihead"><div class="thumb">${iconThumb({ ...D, w: it.w, d: it.d, color: it.color })}</div><div style="flex:1">
-    <input class="ititle" id="fName" value="${esc(itemName(it))}" aria-label="Name">
+    <input class="ititle" id="fName" value="${esc(itemName(it))}" maxlength="${NAME_MAX}" aria-label="Name">
     <div class="isub">${esc(room ? room.n : 'Outside the rooms')} · ${esc(PLAN[it.f].name)} floor ${src ? `<span class="badge ${esc(src[0])}">${esc(src[1])}</span>` : ''}</div></div></div>
   ${D.hint ? `<div class="note-hint">${esc(D.hint)}</div>` : ''}
   <h3>Size</h3>
@@ -6817,8 +6854,8 @@ function itemPanel(it) {
   </div>
   <h3>Position</h3>
   <div class="fields">
-    <label class="f">Across<span class="unit" data-u="cm"><input id="fX" type="number" step="1" value="${Number(round1(it.x))}"></span></label>
-    <label class="f">Down<span class="unit" data-u="cm"><input id="fY" type="number" step="1" value="${Number(round1(it.y))}"></span></label>
+    <label class="f">Across<span class="unit" data-u="cm"><input id="fX" type="number" min="${XY_MIN}" max="${XY_MAX}" step="1" value="${Number(round1(it.x))}"></span></label>
+    <label class="f">Down<span class="unit" data-u="cm"><input id="fY" type="number" min="${XY_MIN}" max="${XY_MAX}" step="1" value="${Number(round1(it.y))}"></span></label>
     <label class="f">Rotation<span class="unit" data-u="°"><input id="fRot" type="number" step="1" value="${Number(round1(it.rot))}"></span></label>
   </div>
   <div class="row" style="margin-top:8px">
@@ -6838,8 +6875,8 @@ function itemPanel(it) {
   <div class="seg" role="group" aria-label="Status" style="width:100%">${STATUS.map(([k, n]) => `<button type="button" style="flex:1;justify-content:center" data-status="${esc(k)}" aria-pressed="${it.status === k}">${esc(n)}</button>`).join('')}</div>
   <div class="fields two" style="margin-top:8px">
     <label class="f">Price<span class="unit" data-u="£"><input id="fPrice" type="number" min="0" step="1" value="${esc(it.price)}" placeholder="0"></span></label>
-    <label class="f">Link<input id="fLink" type="url" value="${esc(it.link)}" placeholder="https://"></label>
-    <label class="f full">Notes<textarea id="fNotes" placeholder="Fabric, delivery date, what to check…">${esc(it.notes)}</textarea></label>
+    <label class="f">Link<input id="fLink" type="url" maxlength="${TEXT_MAX}" value="${esc(it.link)}" placeholder="https://"></label>
+    <label class="f full">Notes<textarea id="fNotes" maxlength="${TEXT_MAX}" placeholder="Fabric, delivery date, what to check…">${esc(it.notes)}</textarea></label>
   </div>
   <h3>Actions</h3>
   <div class="row">
@@ -6866,7 +6903,7 @@ function notePanel(n) {
   const idx = layout().notes.filter(x => x.f === n.f).indexOf(n) + 1;
   return `<h3>Pinned note ${idx}</h3>
   <div class="seg" role="group" aria-label="Kind" style="width:100%;flex-wrap:wrap">${NOTE_KINDS.map(([k, t]) => `<button type="button" style="flex:1 1 auto;justify-content:center;padding:0 6px" data-kind="${esc(k)}" aria-pressed="${n.kind === k}">${esc(t)}</button>`).join('')}</div>
-  <label class="f full" style="margin-top:10px">Note<textarea id="noteText" rows="8" placeholder="What needs checking here?">${esc(n.text)}</textarea></label>
+  <label class="f full" style="margin-top:10px">Note<textarea id="noteText" rows="8" maxlength="${TEXT_MAX}" placeholder="What needs checking here?">${esc(n.text)}</textarea></label>
   <div class="row" style="margin-top:10px"><button class="btn sm danger" type="button" data-act="delNote">Delete note</button></div>
   <p class="hint">Drag the pin on the plan to move it.</p>`;
 }
@@ -6908,19 +6945,19 @@ function bindInspector() {
     if (id === 'fW') num(t, it, (i, v) => { i.w = clamp(v, 5, 1000); i.measured = true; }, 'Resize');
     else if (id === 'fD') num(t, it, (i, v) => { i.d = clamp(v, 5, 1000); i.measured = true; }, 'Resize');
     else if (id === 'fH') num(t, it, (i, v) => { i.h = clamp(v, 1, 400); }, 'Change height');
-    else if (id === 'fX') num(t, it, (i, v) => { i.x = v; }, 'Move');
-    else if (id === 'fY') num(t, it, (i, v) => { i.y = v; }, 'Move');
+    else if (id === 'fX') num(t, it, (i, v) => { i.x = clamp(v, XY_MIN, XY_MAX); t.value = round1(i.x); }, 'Move');
+    else if (id === 'fY') num(t, it, (i, v) => { i.y = clamp(v, XY_MIN, XY_MAX); t.value = round1(i.y); }, 'Move');
     else if (id === 'fRot') num(t, it, (i, v) => { i.rot = ((v % 360) + 360) % 360; }, 'Rotate');
     else if (id === 'fFloor' && it) { const f = +t.value; change('Move to floor', () => { const l = PLAN[f].labels.find(l => l.dims) || PLAN[f].labels[0]; it.f = f; it.x = l.x; it.y = l.y; }); setFloor(f); S.sel = new Set([it.id]); renderAll(); }
     else if (id === 'fColor' && it) change('Change colour', () => { it.color = t.value; });
-    else if (id === 'fName' && it) change('Rename', () => { const v = t.value.trim(); it.name = v && v !== def(it.ref).name ? v : ''; });
+    else if (id === 'fName' && it) change('Rename', () => { const v = t.value.trim().slice(0, NAME_MAX); it.name = v && v !== def(it.ref).name ? v : ''; });
     else if (id === 'fPrice' && it) change('Set price', () => { it.price = cleanPrice(t.value); t.value = it.price; });
-    else if (id === 'fLink' && it) change('Set link', () => { it.link = t.value.trim(); });
-    else if (id === 'fNotes' && it) change('Edit notes', () => { it.notes = t.value; });
-    else if (id === 'noteText' && T.note) { T.note.text = t.value; noteCommit(); }
+    else if (id === 'fLink' && it) change('Set link', () => { it.link = t.value.trim().slice(0, TEXT_MAX); });
+    else if (id === 'fNotes' && it) change('Edit notes', () => { it.notes = t.value.slice(0, TEXT_MAX); });
+    else if (id === 'noteText' && T.note) { T.note.text = t.value.slice(0, TEXT_MAX); noteCommit(); }
   });
   el.addEventListener('input', e => {
-    if (e.target.id === 'noteText') { const n = inspTarget().note; if (n) { n.text = e.target.value; save(); } }
+    if (e.target.id === 'noteText') { const n = inspTarget().note; if (n) { n.text = e.target.value.slice(0, TEXT_MAX); save(); } }
   });
   el.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur(); });
   el.addEventListener('click', e => {
@@ -7063,7 +7100,7 @@ async function renameProject() {
   if (v) change('Rename project', () => { S.project.name = v; });
 }
 function duplicateLayout() {
-  change('Duplicate layout', () => { const c = JSON.parse(JSON.stringify(layout())); c.id = uid('L'); c.name = layout().name + ' (copy)'; c.items.forEach(i => { i.id = uid('i'); }); S.project.layouts.push(c); S.view.compare = S.project.active; S.project.active = c.id; S.sel.clear(); });
+  change('Duplicate layout', () => { const c = JSON.parse(JSON.stringify(layout())); c.id = uid('L'); c.name = suffixName(layout().name, ' (copy)'); c.items.forEach(i => { i.id = uid('i'); }); S.project.layouts.push(c); S.view.compare = S.project.active; S.project.active = c.id; S.sel.clear(); });
 }
 function bindLayoutMenu() {
   $('layoutBtn').onclick = e => { e.stopPropagation(); toggleMenu(); };
@@ -7103,6 +7140,9 @@ const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([typ
 const focusables = root => [...root.querySelectorAll(FOCUSABLE)].filter(el => el.getClientRects().length);
 function openModal(title, html, cls = '') {
   if ($('modal').hidden) { const a = document.activeElement; modalOpener = a && a !== document.body ? a : null; }
+  // a menu left open (e.g. the dialog came from a shortcut) would still show once the dialog closes
+  if (!$('layoutMenu').hidden) toggleMenu(false);
+  if (!$('moreMenu').hidden) moreMenu(false);
   $('modalTitle').textContent = title; $('modalBody').innerHTML = html;
   $('modal').className = 'modal ' + cls; $('modal').hidden = false;
   $('app').inert = true; syncScrim(); placeToasts();
@@ -7139,9 +7179,9 @@ function choiceDialog(title, text, choices) {
 }
 function promptDialog(title, label, value = '') {
   return new Promise(res => {
-    openModal(title, `<form id="pform"><label class="f full">${esc(label)}<input id="pval" value="${esc(value)}" autofocus></label><div class="mfoot"><button class="btn" type="button" data-m="0">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>`, 'narrow');
-    modalDone = v => res(v ? $('pval') && $('pval').value.trim() || v : null);
-    $('pform').onsubmit = e => { e.preventDefault(); const v = $('pval').value.trim(); modalDone = null; closeModal(); res(v || null); };
+    openModal(title, `<form id="pform"><label class="f full">${esc(label)}<input id="pval" value="${esc(value)}" maxlength="${NAME_MAX}" autofocus></label><div class="mfoot"><button class="btn" type="button" data-m="0">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>`, 'narrow');
+    modalDone = v => res(v ? $('pval') && $('pval').value.trim().slice(0, NAME_MAX) || v : null);
+    $('pform').onsubmit = e => { e.preventDefault(); const v = $('pval').value.trim().slice(0, NAME_MAX); modalDone = null; closeModal(); res(v || null); };
   });
 }
 function bindModal() {
@@ -7156,7 +7196,7 @@ function bindModal() {
 function customDialog() {
   const shapes = [...new Set(CATALOGUE_ROWS.map(r => r[3]))].sort();
   openModal('Make a custom piece', `<form id="cform"><div class="fields two">
-    <label class="f full">Name<input id="cName" required placeholder="e.g. Grandma's chest" autofocus></label>
+    <label class="f full">Name<input id="cName" required maxlength="${NAME_MAX}" placeholder="e.g. Grandma's chest" autofocus></label>
     <label class="f">Drawn as<select id="cShape">${shapes.map(s => `<option${s === 'cabinet' ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select></label>
     <label class="f">Group<select id="cCat">${CATEGORIES.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join('')}</select></label>
     <label class="f">Width (cm)<input id="cW" type="number" min="5" max="1000" value="100" required></label>
@@ -7166,7 +7206,7 @@ function customDialog() {
   </div><div class="mfoot"><button class="btn" type="button" data-m="0">Cancel</button><button class="btn primary" type="submit">Add to library and plan</button></div></form>`, 'narrow');
   $('cform').onsubmit = e => {
     e.preventDefault();
-    const d = { id: uid('c:'), name: $('cName').value.trim() || 'Custom piece', cat: $('cCat').value, shape: $('cShape').value, w: +$('cW').value, d: +$('cD').value, h: +$('cH').value, color: $('cC').value, extra: {}, own: false, custom: true };
+    const d = { id: uid('c:'), name: $('cName').value.trim().slice(0, NAME_MAX) || 'Custom piece', cat: $('cCat').value, shape: $('cShape').value, w: +$('cW').value, d: +$('cD').value, h: +$('cH').value, color: $('cC').value, extra: {}, own: false, custom: true };
     closeModal();
     change('Create custom piece', () => { S.project.custom.push(d); });
     LIB.tab = 'catalogue'; LIB.cat = 'custom'; addItem(d.id);
@@ -7261,6 +7301,7 @@ function paletteDialog() {
 async function resetProject() {
   if (!await confirmDialog('Reset to the move-in proposal?', 'Your layouts are replaced by the original proposal. You can undo this.', 'Reset')) return;
   change('Reset project', () => { const keep = S.project.name; S.project = defaultProject(); S.project.name = keep; S.sel.clear(); S.view.compare = null; });
+  afterHistory(); renderAll();
 }
 
 /* ---------- keyboard ---------- */
@@ -7351,8 +7392,9 @@ function bindUI() {
   $('listBtn').onclick = listDialog; $('exportBtn').onclick = exportDialog; $('paletteBtn').onclick = paletteDialog; $('helpBtn').onclick = shortcutsDialog;
   $('customBtn').onclick = customDialog;
   $('warnBtn').onclick = () => { S.sel.clear(); S.selNote = null; S.selMeasure = null; renderAll(); setDrawer('right'); };
+  $('projName').maxLength = NAME_MAX;
   $('projName').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } };
-  $('projName').onchange = e => change('Rename project', () => { S.project.name = e.target.value.trim() || '19 Stratford Road'; });
+  $('projName').onchange = e => change('Rename project', () => { S.project.name = e.target.value.trim().slice(0, NAME_MAX) || '19 Stratford Road'; });
   $('toggleLeft').onclick = () => setDrawer(drawerOpen() === 'left' ? null : 'left');
   $('toggleRight').onclick = () => setDrawer(drawerOpen() === 'right' ? null : 'right');
   for (const b of document.querySelectorAll('[data-close-drawer]')) b.onclick = () => setDrawer(null);
@@ -7381,7 +7423,6 @@ function bindUI() {
   // sends no click: when that happened, add the pressed card on release instead.
   let lost = null;
   list.addEventListener('pointerdown', e => { const c = e.target.closest('[data-ref]'); lost = null; blurInspector(); if (c && !c.isConnected) lost = c.dataset.ref; });
-  // after a pointer add, the plan takes focus so arrows and Delete act on the new piece
   list.addEventListener('pointerup', () => { const ref = lost; lost = null; if (ref) addItem(ref); });
   list.addEventListener('click', e => { const c = e.target.closest('[data-ref]'); if (c) addItem(c.dataset.ref); });
   list.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.ref) { e.preventDefault(); addItem(e.target.dataset.ref); } });

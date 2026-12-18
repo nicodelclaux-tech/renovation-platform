@@ -122,7 +122,8 @@ function loop3d(t) {
   requestAnimationFrame(loop3d);
   if (!V3.visible) { V3.lastT = t; return; }
   sync3d();
-  if (V3.wantFrame && !V3.walk) frame3d();
+  // never mid-drag: the drag ray comes from this camera (the re-frame waits for the release)
+  if (V3.wantFrame && !V3.walk && !V3.drag) frame3d();
   const dt = Math.min(0.05, (t - V3.lastT) / 1000); V3.lastT = t;
   if (V3.walk) walkStep(dt);
   else {
@@ -150,8 +151,9 @@ function buildBuilding() {
   V3.sun.target.position.copy(c); V3.sun.position.set(c.x + 9, c.y + 18, c.z + 7);
   V3.needRender = true;
 }
-/* One floor's slab, finishes, joinery, walls and openings, at floor level 0. */
-function floorGroup(fi, cutaway) {
+/* One floor's slab, finishes, joinery, walls and openings, at floor level 0. `light` ignores the UI
+ * theme (exports always use the light palette). */
+function floorGroup(fi, cutaway, light) {
   const FM = floorMats();
   const F = PLAN[fi], grp = new THREE.Group();
   const wallH = cutaway ? 1.1 : F.ceil / 100;
@@ -178,7 +180,7 @@ function floorGroup(fi, cutaway) {
   }
   // walls
   const wc = (S.project.settings.walls || {})[F.id] || '#efebe4';
-  const wallMats = [mat(isDark() ? '#3a4048' : '#2b2f34', { roughness: 0.9 }), mat(wc, { roughness: 0.92 })];
+  const wallMats = [mat(!light && isDark() ? '#3a4048' : '#2b2f34', { roughness: 0.9 }), mat(wc, { roughness: 0.92 })];
   for (const g of F.walls) {
     const sh = new THREE.Shape(shapeFrom(g[0], fi));
     for (const hole of g.slice(1)) sh.holes.push(new THREE.Path(shapeFrom(hole, fi)));
@@ -446,11 +448,11 @@ function buildFurniture() {
 /* Everything on show: the building and the furniture (pieces can sit outside the slab). */
 function shownBox() { return new THREE.Box3().setFromObject(V3.building).union(new THREE.Box3().setFromObject(V3.furniture)); }
 
-/* Place `camera` on `dir` from the box centre, at the nearest distance where every corner of the box
- * fits both the vertical and the horizontal field of view, with `margin` to spare. */
 /* Near plane scaled with the viewing distance, so floor finishes 3 mm above the slab don't z-fight from afar. */
 const nearFor = dist => clamp(dist / 200, 0.05, 0.5);
 const VIEW_DIR = new THREE.Vector3(0.42, 1.05, 0.62).normalize();
+/* Place `camera` on `dir` from the box centre, at the nearest distance where every corner of the box
+ * fits both the vertical and the horizontal field of view, with `margin` to spare. */
 function fitCamera(camera, box, dir = VIEW_DIR, margin = 1.08) {
   const c = box.getCenter(new THREE.Vector3()), d = dir.clone().normalize();
   const right = new THREE.Vector3().crossVectors(new THREE.Vector3(0, 1, 0), d).normalize(), up = new THREE.Vector3().crossVectors(d, right);
@@ -562,7 +564,7 @@ function exportScene() {
   const root = new THREE.Group(); root.name = 'House';
   PLAN.forEach((F, fi) => {
     const fl = new THREE.Group(); fl.name = F.name + ' floor'; fl.position.y = ELEV[fi];
-    const b = floorGroup(fi, false); b.name = 'Building'; fl.add(b);
+    const b = floorGroup(fi, false, true); b.name = 'Building'; fl.add(b);
     const fu = new THREE.Group(); fu.name = 'Furniture';
     for (const it of layout().items) if (it.f === fi) fu.add(pieceGroup(it, 0));
     fl.add(fu); root.add(fl);

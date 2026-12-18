@@ -40,15 +40,22 @@ function floorSVG(f, o = {}) {
   s += `<style>${planCss(P, pre)}</style><defs>${planDefs(pre)}</defs>`;
   s += px(floorMarkup(F, { grid: false }));
   s += `<g class="items">${px(items.map(it => itemMarkup(it)).join(''))}</g>`;
-  for (const it of items) {
-    if (isRug(it) || Math.min(it.w, it.d) < 30) continue;
+  // as on screen: room labels move off the note pins (drawn unscaled), and item labels, largest
+  // piece first, show only where they clear the pins, the room labels and each other
+  const notes = o.notes === false ? [] : layout().notes.filter(n => n.f === f);
+  const rooms = roomLabels(F, 1.7, P.paper, notes.map(n => pinBox(n, 1)));
+  const taken = rooms.taken, IL = '700 10px Manrope,system-ui,sans-serif';
+  for (const it of items.filter(it => !isRug(it) && Math.min(it.w, it.d) >= 30).sort((a, b) => b.w * b.d - a.w * a.d)) {
     const c = it.color || def(it.ref).color, light = luma(c) > 0.55, name = itemName(it), max = Math.max(it.w, it.d) / 6.5;
-    s += `<text class="il" x="${Number(it.x)}" y="${Number(it.y) + 3}" style="font-size:10px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.8)' : 'rgba(0,0,0,.5)'};stroke-width:2.2px">${esc(name.length > max ? name.slice(0, max) + '…' : name)}</text>`;
+    const t = name.length > max ? name.slice(0, max) + '…' : name, box = labelBox(t, IL, Number(it.x), Number(it.y) + 3, 1);
+    if (taken.some(b => boxesHit(b, box))) continue;
+    taken.push(box);
+    s += `<text class="il" x="${Number(it.x)}" y="${Number(it.y) + 3}" style="font-size:10px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.8)' : 'rgba(0,0,0,.5)'};stroke-width:2.2px">${esc(t)}</text>`;
   }
-  s += `<g class="roomlabels">${roomLabels(F, 1.7, P.paper)}</g>`;
-  if (o.notes !== false) layout().notes.filter(n => n.f === f).forEach((n, i) => {
+  s += `<g class="roomlabels">${rooms.svg}</g>`;
+  notes.forEach((n, i) => {
     const col = NOTE_COLOURS[n.kind] || NOTE_COLOURS.note;
-    s += `<g transform="translate(${Number(n.x)} ${Number(n.y)})"><path d="M0 0C-9-11-12-15-12-21A12 12 0 1 1 12-21C12-15 9-11 0 0Z" fill="${esc(col)}" stroke="#fff" stroke-width="2"/><text x="0" y="-17" text-anchor="middle" fill="#fff" style="font:800 11px Manrope,Helvetica,sans-serif">${i + 1}</text></g>`;
+    s += `<g class="pin" transform="translate(${Number(n.x)} ${Number(n.y)})"><path d="M0 0C-9-11-12-15-12-21A12 12 0 1 1 12-21C12-15 9-11 0 0Z" fill="${esc(col)}" stroke="#fff" stroke-width="2"/><text x="0" y="-17" text-anchor="middle" fill="#fff" style="font:800 11px Manrope,Helvetica,sans-serif">${i + 1}</text></g>`;
   });
   for (const m of layout().measures.filter(m => m.f === f)) {
     const len = Math.hypot(m.x2 - m.x1, m.y2 - m.y1), mx = (m.x1 + m.x2) / 2, my = (m.y1 + m.y2) / 2;
@@ -213,11 +220,15 @@ async function export3dPNG(w = 1920, h = 1080) {
   fitCamera(cam, shownBox(), V3.framed && !V3.walk ? V3.camera.position.clone().sub(V3.controls.target) : undefined);
   const size = r.getSize(new THREE.Vector2()), pr = r.getPixelRatio(), sel = V3.selBox;
   if (sel) sel.visible = false;
-  r.setPixelRatio(1); r.setSize(w, h, false); r.render(V3.scene, cam);
-  const blob = canvasBlob(r.domElement); // the bitmap is copied now, before the size is restored
-  r.setPixelRatio(pr); r.setSize(size.x, size.y, false);
-  if (sel) sel.visible = true;
-  V3.needRender = true;
+  let blob;
+  try {
+    r.setPixelRatio(1); r.setSize(w, h, false); r.render(V3.scene, cam);
+    blob = canvasBlob(r.domElement); // the bitmap is copied now, before the size is restored
+  } finally {
+    r.setPixelRatio(pr); r.setSize(size.x, size.y, false);
+    if (sel) sel.visible = true;
+    V3.needRender = true;
+  }
   saveFile(`${baseName()}-3d.png`, await blob);
 }
 const rugsReady = g => { const out = []; g.traverse(o => { for (const m of [].concat(o.material || [])) if (m.userData.ready) out.push(m.userData.ready); }); return out; };
@@ -279,7 +290,7 @@ function mergeLayouts(p) {
     const remap = new Map();
     for (const c of p.custom || []) { const n = uid('c:'); remap.set(c.id, n); S.project.custom.push({ ...JSON.parse(JSON.stringify(c)), id: n }); }
     for (const l of p.layouts) {
-      const c = JSON.parse(JSON.stringify(l)); c.id = uid('L'); c.name = l.name + ' (imported)';
+      const c = JSON.parse(JSON.stringify(l)); c.id = uid('L'); c.name = suffixName(l.name, ' (imported)');
       for (const i of c.items) if (remap.has(i.ref)) i.ref = remap.get(i.ref);
       S.project.layouts.push(c); S.project.active = c.id;
     }
@@ -291,11 +302,11 @@ function repairedToast(res) { if (res.repaired) toast(`Some damaged entries were
 async function importFile(file) {
   try {
     const p = JSON.parse(await file.text());
-    if (p && p.version === 1 && Array.isArray(p.pieces)) { const items = migrateLegacy(p.pieces); change('Import layout', () => { S.project.layouts.push({ id: uid('L'), name: String(p.name || 'Imported').slice(0, 195) + ' (v1)', items, notes: [], measures: [] }); S.project.active = S.project.layouts[S.project.layouts.length - 1].id; }); toast('Imported version 1 layout'); return; }
+    if (p && p.version === 1 && Array.isArray(p.pieces)) { const items = migrateLegacy(p.pieces); change('Import layout', () => { S.project.layouts.push({ id: uid('L'), name: suffixName(p.name || 'Imported', ' (v1)'), items, notes: [], measures: [] }); S.project.active = S.project.layouts[S.project.layouts.length - 1].id; }); toast('Imported version 1 layout'); return; }
     const res = normalise(p); if (!res) throw 0;
     const q = res.project;
     const choice = await choiceDialog('Open this project?', `“${q.name}” has ${q.layouts.length} ${q.layouts.length === 1 ? 'layout' : 'layouts'}. Replace everything in your project with it, or add its layouts alongside yours?`, [['add', 'Add as new layouts'], ['replace', 'Replace my project', true]]);
-    if (choice === 'replace') change('Open project', () => { S.project = q; S.sel.clear(); });
+    if (choice === 'replace') { change('Open project', () => { S.project = q; S.sel.clear(); }); afterHistory(); renderAll(); }
     else if (choice === 'add') mergeLayouts(q);
     else return;
     repairedToast(res);

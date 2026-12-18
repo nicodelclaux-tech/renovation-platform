@@ -101,11 +101,17 @@ function setFloor(i) {
   autoFrame3d();
   $('wallColor').value = (S.project.settings.walls || {})[PLAN[i].id] || '#efebe4';
 }
-/* After undo/redo replaced the project: settings outside the plan (wall colours) may differ. */
+/* After S.project was replaced (undo/redo, Open project, reset): settings outside the plan (wall
+ * colours) may differ, and a restored empty note is selected again so it is dropped once left. */
 function afterHistory() {
   $('wallColor').value = (S.project.settings.walls || {})[PLAN[S.view.floor].id] || '#efebe4';
   clearMats();
   if (V3.ready) mark3d(true);
+  const empty = layout().notes.find(n => n.id !== S.selNote && !(n.text || '').trim());
+  if (empty) {
+    if (empty.f !== S.view.floor) setFloor(empty.f);
+    S.selNote = empty.id; S.sel.clear(); S.selMeasure = null;
+  }
 }
 function setMode(m) {
   S.view.mode = m;
@@ -253,7 +259,7 @@ function itemPanel(it) {
   const gaps = sideGaps(it, 600);
   const g = v => v === Infinity || v > 600 ? '–' : Math.round(v) + ' cm';
   return `<div class="ihead"><div class="thumb">${iconThumb({ ...D, w: it.w, d: it.d, color: it.color })}</div><div style="flex:1">
-    <input class="ititle" id="fName" value="${esc(itemName(it))}" aria-label="Name">
+    <input class="ititle" id="fName" value="${esc(itemName(it))}" maxlength="${NAME_MAX}" aria-label="Name">
     <div class="isub">${esc(room ? room.n : 'Outside the rooms')} · ${esc(PLAN[it.f].name)} floor ${src ? `<span class="badge ${esc(src[0])}">${esc(src[1])}</span>` : ''}</div></div></div>
   ${D.hint ? `<div class="note-hint">${esc(D.hint)}</div>` : ''}
   <h3>Size</h3>
@@ -264,8 +270,8 @@ function itemPanel(it) {
   </div>
   <h3>Position</h3>
   <div class="fields">
-    <label class="f">Across<span class="unit" data-u="cm"><input id="fX" type="number" step="1" value="${Number(round1(it.x))}"></span></label>
-    <label class="f">Down<span class="unit" data-u="cm"><input id="fY" type="number" step="1" value="${Number(round1(it.y))}"></span></label>
+    <label class="f">Across<span class="unit" data-u="cm"><input id="fX" type="number" min="${XY_MIN}" max="${XY_MAX}" step="1" value="${Number(round1(it.x))}"></span></label>
+    <label class="f">Down<span class="unit" data-u="cm"><input id="fY" type="number" min="${XY_MIN}" max="${XY_MAX}" step="1" value="${Number(round1(it.y))}"></span></label>
     <label class="f">Rotation<span class="unit" data-u="°"><input id="fRot" type="number" step="1" value="${Number(round1(it.rot))}"></span></label>
   </div>
   <div class="row" style="margin-top:8px">
@@ -285,8 +291,8 @@ function itemPanel(it) {
   <div class="seg" role="group" aria-label="Status" style="width:100%">${STATUS.map(([k, n]) => `<button type="button" style="flex:1;justify-content:center" data-status="${esc(k)}" aria-pressed="${it.status === k}">${esc(n)}</button>`).join('')}</div>
   <div class="fields two" style="margin-top:8px">
     <label class="f">Price<span class="unit" data-u="£"><input id="fPrice" type="number" min="0" step="1" value="${esc(it.price)}" placeholder="0"></span></label>
-    <label class="f">Link<input id="fLink" type="url" value="${esc(it.link)}" placeholder="https://"></label>
-    <label class="f full">Notes<textarea id="fNotes" placeholder="Fabric, delivery date, what to check…">${esc(it.notes)}</textarea></label>
+    <label class="f">Link<input id="fLink" type="url" maxlength="${TEXT_MAX}" value="${esc(it.link)}" placeholder="https://"></label>
+    <label class="f full">Notes<textarea id="fNotes" maxlength="${TEXT_MAX}" placeholder="Fabric, delivery date, what to check…">${esc(it.notes)}</textarea></label>
   </div>
   <h3>Actions</h3>
   <div class="row">
@@ -313,7 +319,7 @@ function notePanel(n) {
   const idx = layout().notes.filter(x => x.f === n.f).indexOf(n) + 1;
   return `<h3>Pinned note ${idx}</h3>
   <div class="seg" role="group" aria-label="Kind" style="width:100%;flex-wrap:wrap">${NOTE_KINDS.map(([k, t]) => `<button type="button" style="flex:1 1 auto;justify-content:center;padding:0 6px" data-kind="${esc(k)}" aria-pressed="${n.kind === k}">${esc(t)}</button>`).join('')}</div>
-  <label class="f full" style="margin-top:10px">Note<textarea id="noteText" rows="8" placeholder="What needs checking here?">${esc(n.text)}</textarea></label>
+  <label class="f full" style="margin-top:10px">Note<textarea id="noteText" rows="8" maxlength="${TEXT_MAX}" placeholder="What needs checking here?">${esc(n.text)}</textarea></label>
   <div class="row" style="margin-top:10px"><button class="btn sm danger" type="button" data-act="delNote">Delete note</button></div>
   <p class="hint">Drag the pin on the plan to move it.</p>`;
 }
@@ -355,19 +361,19 @@ function bindInspector() {
     if (id === 'fW') num(t, it, (i, v) => { i.w = clamp(v, 5, 1000); i.measured = true; }, 'Resize');
     else if (id === 'fD') num(t, it, (i, v) => { i.d = clamp(v, 5, 1000); i.measured = true; }, 'Resize');
     else if (id === 'fH') num(t, it, (i, v) => { i.h = clamp(v, 1, 400); }, 'Change height');
-    else if (id === 'fX') num(t, it, (i, v) => { i.x = v; }, 'Move');
-    else if (id === 'fY') num(t, it, (i, v) => { i.y = v; }, 'Move');
+    else if (id === 'fX') num(t, it, (i, v) => { i.x = clamp(v, XY_MIN, XY_MAX); t.value = round1(i.x); }, 'Move');
+    else if (id === 'fY') num(t, it, (i, v) => { i.y = clamp(v, XY_MIN, XY_MAX); t.value = round1(i.y); }, 'Move');
     else if (id === 'fRot') num(t, it, (i, v) => { i.rot = ((v % 360) + 360) % 360; }, 'Rotate');
     else if (id === 'fFloor' && it) { const f = +t.value; change('Move to floor', () => { const l = PLAN[f].labels.find(l => l.dims) || PLAN[f].labels[0]; it.f = f; it.x = l.x; it.y = l.y; }); setFloor(f); S.sel = new Set([it.id]); renderAll(); }
     else if (id === 'fColor' && it) change('Change colour', () => { it.color = t.value; });
-    else if (id === 'fName' && it) change('Rename', () => { const v = t.value.trim(); it.name = v && v !== def(it.ref).name ? v : ''; });
+    else if (id === 'fName' && it) change('Rename', () => { const v = t.value.trim().slice(0, NAME_MAX); it.name = v && v !== def(it.ref).name ? v : ''; });
     else if (id === 'fPrice' && it) change('Set price', () => { it.price = cleanPrice(t.value); t.value = it.price; });
-    else if (id === 'fLink' && it) change('Set link', () => { it.link = t.value.trim(); });
-    else if (id === 'fNotes' && it) change('Edit notes', () => { it.notes = t.value; });
-    else if (id === 'noteText' && T.note) { T.note.text = t.value; noteCommit(); }
+    else if (id === 'fLink' && it) change('Set link', () => { it.link = t.value.trim().slice(0, TEXT_MAX); });
+    else if (id === 'fNotes' && it) change('Edit notes', () => { it.notes = t.value.slice(0, TEXT_MAX); });
+    else if (id === 'noteText' && T.note) { T.note.text = t.value.slice(0, TEXT_MAX); noteCommit(); }
   });
   el.addEventListener('input', e => {
-    if (e.target.id === 'noteText') { const n = inspTarget().note; if (n) { n.text = e.target.value; save(); } }
+    if (e.target.id === 'noteText') { const n = inspTarget().note; if (n) { n.text = e.target.value.slice(0, TEXT_MAX); save(); } }
   });
   el.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur(); });
   el.addEventListener('click', e => {
@@ -510,7 +516,7 @@ async function renameProject() {
   if (v) change('Rename project', () => { S.project.name = v; });
 }
 function duplicateLayout() {
-  change('Duplicate layout', () => { const c = JSON.parse(JSON.stringify(layout())); c.id = uid('L'); c.name = layout().name + ' (copy)'; c.items.forEach(i => { i.id = uid('i'); }); S.project.layouts.push(c); S.view.compare = S.project.active; S.project.active = c.id; S.sel.clear(); });
+  change('Duplicate layout', () => { const c = JSON.parse(JSON.stringify(layout())); c.id = uid('L'); c.name = suffixName(layout().name, ' (copy)'); c.items.forEach(i => { i.id = uid('i'); }); S.project.layouts.push(c); S.view.compare = S.project.active; S.project.active = c.id; S.sel.clear(); });
 }
 function bindLayoutMenu() {
   $('layoutBtn').onclick = e => { e.stopPropagation(); toggleMenu(); };
@@ -550,6 +556,9 @@ const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]):not([typ
 const focusables = root => [...root.querySelectorAll(FOCUSABLE)].filter(el => el.getClientRects().length);
 function openModal(title, html, cls = '') {
   if ($('modal').hidden) { const a = document.activeElement; modalOpener = a && a !== document.body ? a : null; }
+  // a menu left open (e.g. the dialog came from a shortcut) would still show once the dialog closes
+  if (!$('layoutMenu').hidden) toggleMenu(false);
+  if (!$('moreMenu').hidden) moreMenu(false);
   $('modalTitle').textContent = title; $('modalBody').innerHTML = html;
   $('modal').className = 'modal ' + cls; $('modal').hidden = false;
   $('app').inert = true; syncScrim(); placeToasts();
@@ -586,9 +595,9 @@ function choiceDialog(title, text, choices) {
 }
 function promptDialog(title, label, value = '') {
   return new Promise(res => {
-    openModal(title, `<form id="pform"><label class="f full">${esc(label)}<input id="pval" value="${esc(value)}" autofocus></label><div class="mfoot"><button class="btn" type="button" data-m="0">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>`, 'narrow');
-    modalDone = v => res(v ? $('pval') && $('pval').value.trim() || v : null);
-    $('pform').onsubmit = e => { e.preventDefault(); const v = $('pval').value.trim(); modalDone = null; closeModal(); res(v || null); };
+    openModal(title, `<form id="pform"><label class="f full">${esc(label)}<input id="pval" value="${esc(value)}" maxlength="${NAME_MAX}" autofocus></label><div class="mfoot"><button class="btn" type="button" data-m="0">Cancel</button><button class="btn primary" type="submit">Save</button></div></form>`, 'narrow');
+    modalDone = v => res(v ? $('pval') && $('pval').value.trim().slice(0, NAME_MAX) || v : null);
+    $('pform').onsubmit = e => { e.preventDefault(); const v = $('pval').value.trim().slice(0, NAME_MAX); modalDone = null; closeModal(); res(v || null); };
   });
 }
 function bindModal() {
@@ -603,7 +612,7 @@ function bindModal() {
 function customDialog() {
   const shapes = [...new Set(CATALOGUE_ROWS.map(r => r[3]))].sort();
   openModal('Make a custom piece', `<form id="cform"><div class="fields two">
-    <label class="f full">Name<input id="cName" required placeholder="e.g. Grandma's chest" autofocus></label>
+    <label class="f full">Name<input id="cName" required maxlength="${NAME_MAX}" placeholder="e.g. Grandma's chest" autofocus></label>
     <label class="f">Drawn as<select id="cShape">${shapes.map(s => `<option${s === 'cabinet' ? ' selected' : ''}>${esc(s)}</option>`).join('')}</select></label>
     <label class="f">Group<select id="cCat">${CATEGORIES.map(([k, n]) => `<option value="${esc(k)}">${esc(n)}</option>`).join('')}</select></label>
     <label class="f">Width (cm)<input id="cW" type="number" min="5" max="1000" value="100" required></label>
@@ -613,7 +622,7 @@ function customDialog() {
   </div><div class="mfoot"><button class="btn" type="button" data-m="0">Cancel</button><button class="btn primary" type="submit">Add to library and plan</button></div></form>`, 'narrow');
   $('cform').onsubmit = e => {
     e.preventDefault();
-    const d = { id: uid('c:'), name: $('cName').value.trim() || 'Custom piece', cat: $('cCat').value, shape: $('cShape').value, w: +$('cW').value, d: +$('cD').value, h: +$('cH').value, color: $('cC').value, extra: {}, own: false, custom: true };
+    const d = { id: uid('c:'), name: $('cName').value.trim().slice(0, NAME_MAX) || 'Custom piece', cat: $('cCat').value, shape: $('cShape').value, w: +$('cW').value, d: +$('cD').value, h: +$('cH').value, color: $('cC').value, extra: {}, own: false, custom: true };
     closeModal();
     change('Create custom piece', () => { S.project.custom.push(d); });
     LIB.tab = 'catalogue'; LIB.cat = 'custom'; addItem(d.id);
@@ -708,6 +717,7 @@ function paletteDialog() {
 async function resetProject() {
   if (!await confirmDialog('Reset to the move-in proposal?', 'Your layouts are replaced by the original proposal. You can undo this.', 'Reset')) return;
   change('Reset project', () => { const keep = S.project.name; S.project = defaultProject(); S.project.name = keep; S.sel.clear(); S.view.compare = null; });
+  afterHistory(); renderAll();
 }
 
 /* ---------- keyboard ---------- */
@@ -798,8 +808,9 @@ function bindUI() {
   $('listBtn').onclick = listDialog; $('exportBtn').onclick = exportDialog; $('paletteBtn').onclick = paletteDialog; $('helpBtn').onclick = shortcutsDialog;
   $('customBtn').onclick = customDialog;
   $('warnBtn').onclick = () => { S.sel.clear(); S.selNote = null; S.selMeasure = null; renderAll(); setDrawer('right'); };
+  $('projName').maxLength = NAME_MAX;
   $('projName').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } };
-  $('projName').onchange = e => change('Rename project', () => { S.project.name = e.target.value.trim() || '19 Stratford Road'; });
+  $('projName').onchange = e => change('Rename project', () => { S.project.name = e.target.value.trim().slice(0, NAME_MAX) || '19 Stratford Road'; });
   $('toggleLeft').onclick = () => setDrawer(drawerOpen() === 'left' ? null : 'left');
   $('toggleRight').onclick = () => setDrawer(drawerOpen() === 'right' ? null : 'right');
   for (const b of document.querySelectorAll('[data-close-drawer]')) b.onclick = () => setDrawer(null);
@@ -828,7 +839,6 @@ function bindUI() {
   // sends no click: when that happened, add the pressed card on release instead.
   let lost = null;
   list.addEventListener('pointerdown', e => { const c = e.target.closest('[data-ref]'); lost = null; blurInspector(); if (c && !c.isConnected) lost = c.dataset.ref; });
-  // after a pointer add, the plan takes focus so arrows and Delete act on the new piece
   list.addEventListener('pointerup', () => { const ref = lost; lost = null; if (ref) addItem(ref); });
   list.addEventListener('click', e => { const c = e.target.closest('[data-ref]'); if (c) addItem(c.dataset.ref); });
   list.addEventListener('keydown', e => { if ((e.key === 'Enter' || e.key === ' ') && e.target.dataset.ref) { e.preventDefault(); addItem(e.target.dataset.ref); } });

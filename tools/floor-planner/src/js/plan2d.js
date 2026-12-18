@@ -56,18 +56,49 @@ function floorMarkup(F, opts = {}) {
   return s;
 }
 
-/* Room names and sizes (drawn above the furniture by the exports); `halo` gives them a paper-coloured outline so they stay legible over furniture. */
-function roomLabels(F, k = 1, halo) {
-  const hs = halo ? `;paint-order:stroke;stroke:${halo};stroke-width:${3 * k}px;stroke-linejoin:round` : '';
-  let s = '';
+/* "10.86 × 4.26 m" → "10.86 × 4.26 m · 46.3 m²" */
+function dimsText(dims) {
+  const m = /([\d.]+) × ([\d.]+)/.exec(dims || '');
+  return dims ? dims + (m ? ` · ${(m[1] * m[2]).toFixed(1)} m²` : '') : '';
+}
+/* Room labels placed clear of note pins, shared by the plan and the exports. `lines(l)` gives each
+ * label's text lines as [cls, text, font, size px, baseline offset px] (font at size px, k world units
+ * per pixel). A label that touches a pin moves to the nearest spot that keeps its centre in its room
+ * and clears the pins and the labels placed so far. Returns {placed: [{l, lines, dx, dy}], taken}:
+ * taken holds the pin and label boxes, so later labels (items) can avoid them. */
+function placeRoomLabels(F, k, pins, lines) {
+  const taken = [...pins], placed = [];
   for (const l of F.labels) {
-    const dims = l.dims ? l.dims : '';
-    const m = /([\d.]+) × ([\d.]+)/.exec(dims);
-    const area = m ? ` · ${(m[1] * m[2]).toFixed(1)} m²` : '';
-    s += `<text class="rl" x="${l.x}" y="${l.y - (dims ? 4 * k : -4 * k)}" style="font-size:${13 * k}px${hs}">${esc(l.n)}</text>`;
-    if (dims) s += `<text class="rs" x="${l.x}" y="${l.y + 9 * k}" style="font-size:${9.5 * k}px${hs}">${esc(dims + area)}</text>`;
+    const ls = lines(l);
+    const boxes = (dx, dy) => ls.map(([, t, font, , oy]) => labelBox(t, font, l.x + dx, l.y + oy * k + dy, k));
+    const room = l.area >= 0 && F.areas[l.area] ? F.areas[l.area].p : null;
+    const fits = (dx, dy) => boxes(dx, dy).every(b => !taken.some(p => boxesHit(b, p)) && (!room || pointInPoly((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, room)));
+    let dx = 0, dy = 0;
+    if (pins.length && boxes(0, 0).some(b => pins.some(p => boxesHit(b, p)))) {
+      search: for (const sx of [0, 1, -1, 2, -2]) for (const sy of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8]) {
+        if ((sx || sy) && fits(sx * 20 * k, sy * 12 * k)) { dx = sx * 20 * k; dy = sy * 12 * k; break search; }
+      }
+    }
+    taken.push(...boxes(dx, dy));
+    placed.push({ l, lines: ls, dx, dy });
   }
-  return s;
+  return { placed, taken };
+}
+/* The box a note pin (drawn `k` world units per pixel) covers around its tip at (x, y). */
+const pinBox = (n, k) => [n.x - 13 * k, n.y - 34 * k, n.x + 13 * k, n.y + k];
+/* Room names and sizes as drawn by the exports (above the furniture, clear of the note pins drawn
+ * unscaled at `pins`); `halo` gives them a paper-coloured outline so they stay legible over furniture.
+ * Returns {svg, taken} (taken: see placeRoomLabels). */
+function roomLabels(F, k = 1, halo, pins = []) {
+  const hs = halo ? `;paint-order:stroke;stroke:${halo};stroke-width:${3 * k}px;stroke-linejoin:round` : '';
+  const RL = '700 13px Manrope,system-ui,sans-serif', RS = '500 9.5px Manrope,system-ui,sans-serif';
+  const { placed, taken } = placeRoomLabels(F, k, pins, l => l.dims
+    ? [['rl', l.n, RL, 13, -4], ['rs', dimsText(l.dims), RS, 9.5, 9]]
+    : [['rl', l.n, RL, 13, 4]]);
+  let svg = '';
+  for (const { l, lines, dx, dy } of placed) for (const [cls, t, , px, oy] of lines)
+    svg += `<text class="${cls}" x="${l.x + dx}" y="${l.y + oy * k + dy}" style="font-size:${px * k}px${hs}">${esc(t)}</text>`;
+  return { svg, taken };
 }
 
 function itemMarkup(it, o = {}) {
@@ -248,32 +279,16 @@ function renderDynamic() {
   // note pins (drawn on top of everything) are obstacles: a room label under one moves to the
   // nearest clear spot within its room; item labels under one are hidden
   const F = PLAN[S.view.floor];
-  const pins = layout().notes.filter(n => n.f === S.view.floor).map(n => [n.x - 13 * k, n.y - 34 * k, n.x + 13 * k, n.y + k]);
+  const pins = layout().notes.filter(n => n.f === S.view.floor).map(n => pinBox(n, k));
   // room labels (screen-size text); they always show and their boxes block item labels
   let lab = '';
-  const taken = [...pins];
   const RL = '700 12px Manrope,system-ui,sans-serif', RS = '500 10.5px Manrope,system-ui,sans-serif', IL = '700 10.5px Manrope,system-ui,sans-serif';
-  for (const l of F.labels) {
-    const m = /([\d.]+) × ([\d.]+)/.exec(l.dims), area = m ? ` · ${(m[1] * m[2]).toFixed(1)} m²` : '';
-    const big = l.dims && cam.s > 0.25, sub = big ? l.dims + area : '';
-    const boxes = (dx, dy) => {
-      const b = [labelBox(l.n, RL, l.x + dx, l.y - (big ? 3 * k : -4 * k) + dy, k)];
-      if (big) b.push(labelBox(sub, RS, l.x + dx, l.y + 12 * k + dy, k));
-      return b;
-    };
-    // a moved label keeps its centre in its room and clears the pins and the room labels placed so far
-    const room = l.area >= 0 && F.areas[l.area] ? F.areas[l.area].p : null;
-    const fits = (dx, dy) => boxes(dx, dy).every(b => !taken.some(p => boxesHit(b, p)) && (!room || pointInPoly((b[0] + b[2]) / 2, (b[1] + b[3]) / 2, room)));
-    let dx = 0, dy = 0;
-    if (pins.length && boxes(0, 0).some(b => pins.some(p => boxesHit(b, p)))) {
-      search: for (const sx of [0, 1, -1, 2, -2]) for (const sy of [0, 1, -1, 2, -2, 3, -3, 4, -4, 5, -5, 6, -6, 7, -7, 8, -8]) {
-        if ((sx || sy) && fits(sx * 20 * k, sy * 12 * k)) { dx = sx * 20 * k; dy = sy * 12 * k; break search; }
-      }
-    }
-    lab += `<text class="rl" x="${l.x + dx}" y="${l.y - (big ? 3 * k : -4 * k) + dy}" style="font-size:${12 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(l.n)}</text>`;
-    if (big) lab += `<text class="rs" x="${l.x + dx}" y="${l.y + 12 * k + dy}" style="font-size:${10.5 * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(sub)}</text>`;
-    taken.push(...boxes(dx, dy));
-  }
+  const big = cam.s > 0.25;
+  const { placed, taken } = placeRoomLabels(F, k, pins, l => l.dims && big
+    ? [['rl', l.n, RL, 12, -3], ['rs', dimsText(l.dims), RS, 10.5, 12]]
+    : [['rl', l.n, RL, 12, 4]]);
+  for (const { l, lines, dx, dy } of placed) for (const [cls, t, , px, oy] of lines)
+    lab += `<text class="${cls}" x="${l.x + dx}" y="${l.y + oy * k + dy}" style="font-size:${px * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(t)}</text>`;
   // item labels: hovered and selected pieces always; the rest by size, largest first, and only
   // where they clear the room labels and the item labels already placed
   if (S.view.labels) {
@@ -414,6 +429,7 @@ function setupPlan() {
   svg.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
   svg.addEventListener('drop', e => {
     e.preventDefault();
+    blurInspector();   // a focused note or field commits its own step before the piece is added
     const ref = e.dataTransfer.getData('text/x-ref'); if (!ref) return;
     const [x, y] = screenToWorld(e); addItem(ref, x, y);
   });
@@ -450,11 +466,11 @@ function onDown(e) {
     return;
   }
   const [wx, wy] = screenToWorld(e);
-  if (e.button === 1 || spaceDown || S.view.tool === 'pan' || (e.button === 0 && e.pointerType === 'touch' && false)) {
+  if (e.button === 1 || spaceDown || S.view.tool === 'pan') {
     drag = { kind: 'pan', sx: e.clientX, sy: e.clientY, cam0: { ...cam } }; svg.classList.add('panning'); return;
   }
   if (e.button !== 0) return;
-  const hit = hitInfo(e);
+  const hit = downHit;
   if (S.view.tool === 'measure' && !hit.handle) {
     const [x, y] = snapPoint(wx, wy, e);
     drag = { kind: 'measure', x1: x, y1: y, x2: x, y2: y }; return;

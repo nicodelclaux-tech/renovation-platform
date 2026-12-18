@@ -18,7 +18,10 @@ three.js included, is inside the file. Work is saved in the browser.
   - Live distances, a measure tool and pinned notes.
 - **Library.** About 90 generic pieces in 12 categories, plus *My furniture*
   (the 27 owned items, with how many are left to place) and custom pieces.
-- **3D.** This floor, or every floor up to this one stacked like a dollhouse, with:
+- **Views.** Plan, Split and 3D; the backtick key (`` ` ``) cycles through them.
+  Floors are 1 – 5 or PgUp / PgDn; press ? for every shortcut.
+- **3D.** *This floor*, or *Up to this floor* (every floor from the lower ground
+  up to the one you are on, stacked like a dollhouse), with:
   - colours that match the swatches and the plan;
   - a camera that frames what is shown, whatever the pane's shape;
   - cutaway walls;
@@ -45,6 +48,7 @@ three.js included, is inside the file. Work is saved in the browser.
 ```sh
 node build.mjs          # writes stratford-road-planner.html
 node tests/run.mjs      # Playwright regression tests against the built file
+node tests/run.mjs pdf  # only the tests whose "file › name" contains "pdf"
 ```
 
 `src/` holds the shell (`index.html`), `styles.css`, `plan-data.json`, the
@@ -60,7 +64,8 @@ and `Pillow`.
 
 - The agent's plan is marked "not to scale". Check key walls, doors and
   radiators in person before buying.
-- Ceiling heights other than the ground floor are estimates. Edit them in the
-  floor panel.
-- Inside Claude, GLB downloads arrive as a `.zip`, because that file type is
-  not on the download allowlist.
+- Ceiling heights other than the ground floor are estimates. The floor panel
+  shows each floor's height (marked "est." where estimated); they cannot be
+  edited in the planner.
+- Inside Claude, a GLB download arrives as a `.zip` when the host does not
+  allow that file type.
