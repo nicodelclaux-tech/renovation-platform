@@ -4138,7 +4138,7 @@ const INVENTORY_ROWS = [
   ['my:ikea', 'IKEA HYLTARP sofa', 'sofa', 182, 93, 80, '#b9b3a6', 1, 'Manufacturer', '', 'living'],
   ['my:chair', 'Bouclé chair', 'armchair', 90, 90, 75, '#efe8da', 2, 'Photo', '', 'living'],
   ['my:coffee', 'RH Oslo coffee table', 'table', 183, 91, 40, '#8b6a49', 1, 'Order', '', 'living', { low: true }],
-  ['my:console', 'RH Oslo media console', 'media', 203, 46, 55, '#4b3a2f', 1, 'Mixed', 'Width from order; 46 cm depth is a placeholder.', 'living'],
+  ['my:console', 'RH Oslo media console', 'media', 203, 46, 75, '#4b3a2f', 1, 'Mixed', 'Width from order; 46 cm depth is a placeholder; ~75 cm height estimated from photo.', 'living'],
   ['my:side', 'Dark / Zara side table', 'roundtable', 50, 50, 55, '#3a3330', 2, 'Mixed', 'Treat the photographed pair as the Zara pair until checked; no double count.', 'living', { low: true, small: true }],
   ['my:book', 'Open bookcase', 'bookcase', 170, 38, 180, '#7a5a3c', 1, 'Photo', '', 'storage'],
   ['my:cab', 'Tall cabinet', 'wardrobe', 110, 45, 175, '#5a4a3e', 1, 'Photo', 'Height ~175 cm; check entry and ceiling.', 'storage'],
@@ -4161,6 +4161,22 @@ const INVENTORY_ROWS = [
   ['my:runner', 'ARKET jute-wool runner', 'rug', 185, 70, 1, '#c5a977', 2, 'Order', 'Do not count the hallway photo as a third runner.', 'rugs', { pattern: 'stripes' }],
   ['my:dhaka', 'Dhaka jute rug', 'rug', 160, 90, 1, '#cdb98f', 1, 'Placeholder', 'Price confirmed; variant and size missing.', 'rugs', { pattern: 'weave' }],
   ['my:floorlamp', 'Zara floor lamp', 'lamp', 30, 30, 160, '#2f3033', 4, 'Placeholder', 'Two metal LED and two adjustable lamps; verify bases.', 'lighting'],
+  /* Added from the December photo set: sizes estimated from sockets, skirting and doors (±10–15%). */
+  ['my:moonconsole', 'Walnut half-moon console', 'console', 140, 30, 80, '#5a3f2b', 1, 'Photo', 'Hallway console with half-moon cut-out base.', 'storage'],
+  ['my:slabconsole', 'Slab-leg wood console', 'console', 140, 40, 78, '#8a5a34', 1, 'Photo', 'Solid wood, three slab legs.', 'storage'],
+  ['my:trestle', 'Rustic trestle console', 'console', 150, 40, 78, '#7a5230', 1, 'Photo', 'A-frame base with low stretcher.', 'storage'],
+  ['my:boxshelf', 'Modular walnut box shelving', 'bookcase', 290, 35, 80, '#6b4a30', 1, 'Photo', 'Six open boxes, two high; overall run estimated.', 'storage'],
+  ['my:roundtable', 'Round walnut pedestal table', 'roundtable', 120, 120, 75, '#5e432e', 1, 'Photo', 'Fluted pedestal base.', 'dining'],
+  ['my:tubchair', 'Rust velvet tub chair', 'armchair', 55, 55, 75, '#9a5a2a', 1, 'Photo', '', 'dining'],
+  ['my:lounge', 'Cream lounge chair, oak frame', 'armchair', 70, 80, 75, '#e2d8c4', 1, 'Photo', '', 'living'],
+  ['my:taupesofa', 'Taupe linen sofa', 'sofa', 230, 100, 80, '#8f877a', 1, 'Photo', 'Loose linen cover.', 'living', { seats: 3 }],
+  ['my:nest', 'Nesting side tables', 'table', 50, 40, 55, '#6e4f36', 1, 'Photo', 'Set of two; footprint of the larger table.', 'living', { low: true, small: true }],
+  ['my:plaster', 'Plaster sculptural side table', 'cabinet', 35, 30, 50, '#e6dfd0', 1, 'Photo', '', 'living'],
+  ['my:magrack', 'Woven leather magazine rack', 'cabinet', 40, 25, 45, '#9c7650', 1, 'Photo', '', 'living'],
+  ['my:pouffe', 'Velvet studded pouffe', 'roundottoman', 45, 45, 45, '#2e2b33', 2, 'Photo', '', 'living'],
+  ['my:sagebench', 'Sage upholstered bench', 'bench', 150, 45, 45, '#7d8676', 1, 'Photo', 'Seen under the stairs.', 'living', { soft: true }],
+  ['my:roundrug', 'Round seagrass rug', 'roundrug', 200, 200, 1, '#a88a5c', 1, 'Photo', 'Cream bound edge.', 'rugs'],
+  ['my:ebike', 'E-bike', 'bike', 180, 60, 105, '#2b2d30', 1, 'Photo', 'Kept indoors; check hallway clearance.', 'outdoor'],
 ];
 
 /* [status class, full text, short text for the library cards] */

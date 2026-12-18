@@ -17,7 +17,7 @@ three.js included, is inside the file. Work is saved in the browser.
   - Fit checks against walls and fixtures, with clearance zones.
   - Live distances, a measure tool and pinned notes.
 - **Library.** About 90 generic pieces in 12 categories, plus *My furniture*
-  (the 27 owned items, with how many are left to place) and custom pieces.
+  (the 42 owned items, 15 of them sized from photos, with how many are left to place) and custom pieces.
 - **Views.** Plan, Split and 3D; the backtick key (`` ` ``) cycles through them.
   Floors are 1 – 5 or PgUp / PgDn; press ? for every shortcut.
 - **3D.** *This floor*, or *Up to this floor* (every floor from the lower ground
