@@ -31,7 +31,15 @@ const doorParts = (page, cutaway = false) => page.evaluate(cutaway => {
   wallMats.forEach(m => m.dispose());
   // whether a walker (walls only) can stand in the middle of each gap
   const standable = planner.plan.map((F, fi) => { const wk = V.walkable(fi); return F.gaps.map(([x, y, w, h]) => wk.canStand(x + w / 2, y + h / 2, V.WALK.radius, false)); });
-  return { floors: out, ops: planner.plan.map((_, fi) => V.openings(fi)), standable };
+  // per gap and face (+1, -1 across the wall): whether, at either end of the gap where a jamb goes, the
+  // raster has wall on the centre line that ends on that face within 25 cm past the gap (not a crossing wall)
+  const wallFace = planner.plan.map((F, fi) => F.gaps.map(([x, y, w, h]) => {
+    const alongX = w >= h, hw = Math.max(w, h) / 2, hd = Math.min(w, h) / 2, cx = x + w / 2, cy = y + h / 2;
+    const at = (a, b) => alongX ? [cx + a, cy + b] : [cx + b, cy + a], wall = (a, b) => V.cell(fi, ...at(a, b)) === 4;
+    const ok = (e, s) => { const a = e * (hw + 3.5); if (!wall(a, 0)) return false; for (let b = 0; b <= hd + 25; b += 0.5) if (!wall(a, s * b)) return true; return false; };
+    return { 1: ok(1, 1) || ok(-1, 1), '-1': ok(1, -1) || ok(-1, -1) };
+  }));
+  return { floors: out, ops: planner.plan.map((_, fi) => V.openings(fi)), standable, wallFace };
 }, cutaway);
 
 // 1. Every door opening has a leaf and architraves on both faces, every wide one architraves on both
@@ -44,17 +52,22 @@ export async function doorsByWidth() {
   r.floors.forEach((parts, fi) => {
     for (const o of r.ops[fi]) {
       const mine = parts.filter(p => p.i === o.i), leaves = mine.filter(p => p.role === 'leaf'), arch = mine.filter(p => p.role === 'architrave');
-      const faces = new Set(arch.map(p => p.face));
+      // a face counts when it has a jamb (heads alone do not); a face is excused when the raster has no
+      // wall face there beside the opening (a plan gap drawn off its wall, or a crossing wall)
+      const jambFaces = new Set(arch.filter(p => p.piece === 'jamb' && p.size[1] > 0.5).map(p => p.face));
+      const wf = r.wallFace[fi][o.i], faceOk = s => jambFaces.has(s) || !wf[s];
       const where = `floor ${fi} gap ${o.i} (${o.kind}, ${o.clear} cm)`;
+      // a head only over jambs drawn on its face
+      for (const h of arch.filter(p => p.piece === 'head')) assert(jambFaces.has(h.face), `no head without jambs in ${where}`);
       if (o.kind === 'door') {
         doors++;
         // a plan gap drawn beside its wall, with no room for a leaf, is one no walker can stand in
         assert(leaves.length === 1 || (leaves.length === 0 && !r.standable[fi][o.i]), `one leaf in ${where}`);
-        assert(faces.has(1) && faces.has(-1), `architraves on both faces of ${where}`);
+        assert(faceOk(1) && faceOk(-1), `jambs on both faces of ${where}`);
       } else if (o.kind === 'wide') {
         wides++;
         assert.equal(leaves.length, 0, `no leaf in ${where}`);
-        assert(faces.has(1) && faces.has(-1), `architraves on both faces of ${where}`);
+        assert(faceOk(1) && faceOk(-1), `jambs on both faces of ${where}`);
       } else assert.equal(mine.length, 0, `nothing in ${where}`);
     }
     // architraves are 7 cm wide (jambs across, heads along) and in the trim material
@@ -64,6 +77,33 @@ export async function doorsByWidth() {
     }
   });
   assert(doors >= 10 && wides >= 3, `doors and wide openings found (${doors}, ${wides})`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 1b. Each jamb sits on the real wall face: its back is within about 1 cm of the first cell past the
+//     rastered wall, probing out from the jamb's middle across the wall.
+export async function jambsOnWallFace() {
+  const { page, errors } = await open();
+  const r = await doorParts(page);
+  let n = 0;
+  for (let fi = 0; fi < r.floors.length; fi++) {
+    const jambs = r.floors[fi].filter(p => p.piece === 'jamb');
+    const res = await page.evaluate(([fi, jambs, ops]) => {
+      const F = planner.plan[fi], o0 = F.origin;
+      return jambs.map(p => {
+        const o = ops.find(o => o.i === p.i), [gx, gy, gw, gh] = F.gaps[o.i], cx = gx + gw / 2, cy = gy + gh / 2;
+        const xs = p.pts.map(q => q[0] * 100 - o0[0]), ys = p.pts.map(q => q[2] * 100 - o0[1]);
+        const mx = (Math.min(...xs) + Math.max(...xs)) / 2, my = (Math.min(...ys) + Math.max(...ys)) / 2;
+        // distance of the jamb's back (the side nearer the wall's centre line) from that line, cm
+        const across = o.along === 'x' ? ys.map(y => (y - cy) * p.face) : xs.map(x => (x - cx) * p.face), back = Math.min(...across);
+        // the first non-wall cell, stepping out from the centre line at the jamb's middle
+        let b = 0; while (b < 60 && planner.v3.cell(fi, o.along === 'x' ? mx : cx + p.face * (b + 0.25), o.along === 'x' ? cy + p.face * (b + 0.25) : my) === 4) b += 0.5;
+        return { i: p.i, face: p.face, e: p.e, back, wall: b };
+      });
+    }, [fi, jambs, r.ops[fi]]);
+    for (const j of res) { n++; assert(Math.abs(j.back - j.wall) <= 1.01, `floor ${fi} gap ${j.i} face ${j.face} end ${j.e}: jamb back at ${j.back.toFixed(1)} cm, wall face at ${j.wall} cm`); }
+  }
+  assert(n >= 50, `jambs found (${n})`);
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 

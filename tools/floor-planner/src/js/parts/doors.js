@@ -4,11 +4,12 @@
  * 'narrow' ones nothing. Leaves are visual only: walking collision stays computed from the plan
  * (walk.js), and the leaf stands just outside the opening, against the wall face, so it never sits
  * in the doorway. In cutaway there are no leaves and the architraves stop at the cut (1.1 m).
- * Each mesh carries userData.door = { i: gap index, role: 'leaf' | 'architrave', face } (merging
- * drops it; it is there for the checks, which call build() directly). */
+ * Architraves sit on the rastered wall's real face, which can be further out than the gap's depth.
+ * Each mesh carries userData.door = { i: gap index, role: 'leaf' | 'architrave', piece: 'jamb' | 'head',
+ * face, e } (merging drops it; it is there for the checks, which call build() directly). */
 {
   const LEAF_T = 0.04, LEAF_H = 2.0, LEAF_GAP = 0.01, OPEN = 85 * Math.PI / 180;
-  const ARCH_W = 0.07, ARCH_T = 0.02, HEAD = 2.1;
+  const ARCH_W = 0.07, ARCH_T = 0.02, HEAD = 2.1, FACE_MAX = 25;
   const isFloor = c => c === 1 || c === 2;
 
   /* An opening's axes in plan cm: centre (cx, cy), u along the opening, n across the wall. */
@@ -17,6 +18,19 @@
     return { cx: gx + gw / 2, cy: gy + gh / 2, u: o.along === 'x' ? [1, 0] : [0, 1], n: o.along === 'x' ? [0, 1] : [1, 0], hw: o.clear / 2, hd: o.depth * 50 };
   };
   const at = (f, a, b) => [f.cx + f.u[0] * a + f.n[0] * b, f.cy + f.u[1] * a + f.n[1] * b];
+  /* Where the wall face really is beside end e of the opening, on face s: its distance (cm) from the
+   * opening's centre line: from the gap's half-depth, out while the raster is wall (the rastered wall can
+   * be thicker than the gap) or back in to the wall (it can be thinner). null past FACE_MAX beyond the
+   * gap (a crossing wall, not a face). */
+  const faceAt = (fi, f, e, s) => {
+    const a = e * (f.hw + ARCH_W * 50);
+    const wall = b => cell(fi, ...at(f, a, s * b)) === 4;
+    let b = f.hd;
+    // a wall thinner than the gap: come back in to its face
+    while (b > 0.5 && !wall(b - 0.25)) b -= 0.5;
+    while (wall(b + 0.25)) { b += 0.5; if (b - f.hd > FACE_MAX) return null; }
+    return b;
+  };
 
   /* The room side: the face (±1 along n) with more open floor in the metre in front of the opening. */
   const roomSide = (fi, f) => {
@@ -25,15 +39,17 @@
   };
   /* How far (cm, up to 150) the wall runs on, clear, past end e of the opening on face s. */
   const freeRun = (fi, f, e, s) => {
+    const face = faceAt(fi, f, e, s) ?? f.hd;
     let d = 0;
-    for (; d < 150; d += 5) { const a = e * (f.hw + d + 5); if (cell(fi, ...at(f, a, 0)) !== 4 || !isFloor(cell(fi, ...at(f, a, s * (f.hd + 10))))) break; }
+    for (; d < 150; d += 5) { const a = e * (f.hw + d + 5); if (cell(fi, ...at(f, a, 0)) !== 4 || !isFloor(cell(fi, ...at(f, a, s * (face + 10))))) break; }
     return d;
   };
   /* The leaf's corners in plan cm for hinge end e on face s: it swings by OPEN from closed (across the
-   * opening towards -e) into the room, its thickness on the side away from the opening. */
-  const leafPlan = (f, e, s) => {
-    const L = f.hw * 2, du = -e * Math.cos(OPEN), dn = s * Math.sin(OPEN), pu = e * Math.sin(OPEN), pn = s * Math.cos(OPEN), t = LEAF_T * 100;
-    const h0 = [e * f.hw, s * (f.hd + 0.5)];
+   * opening towards -e) into the room from the wall face there, its thickness within the opening's width. */
+  const leafPlan = (fi, f, e, s) => {
+    const L = f.hw * 2, du = -e * Math.cos(OPEN), dn = s * Math.sin(OPEN), pu = -e * Math.sin(OPEN), pn = s * Math.cos(OPEN), t = LEAF_T * 100;
+    // on the wall face where the wall is thicker than the gap; never inside the gap's clear rectangle
+    const h0 = [e * f.hw, s * (Math.max(faceAt(fi, f, e, s) ?? f.hd, f.hd) + 0.5)];
     return { h0, du, dn, pu, pn, L, t, pts: [[0, 0], [L, 0], [L, t], [0, t]].map(([a, b]) => [h0[0] + du * a + pu * b, h0[1] + dn * a + pn * b]) };
   };
   /* The leaf hits a wall or joinery somewhere along either of its faces. */
@@ -49,7 +65,7 @@
     const s0 = roomSide(fi, f);
     for (const s of [s0, -s0]) {
       const ends = [1, -1].sort((p, q) => freeRun(fi, f, q, s) - freeRun(fi, f, p, s));
-      for (const e of ends) if (!blocked(fi, f, leafPlan(f, e, s))) return { e, s };
+      for (const e of ends) if (!blocked(fi, f, leafPlan(fi, f, e, s))) return { e, s };
     }
     return null;
   };
@@ -71,12 +87,19 @@
     // jambs run up past the head to its top; cut at the cutaway height, or at the ceiling without a lintel
     const top = Math.min(lintel ? HEAD + ARCH_W : ctx.wallH, ctx.wallH);
     for (const face of [1, -1]) {
-      const b = face * (f.hd + ARCH_T * 50);
+      // jambs where there is a wall beside the opening, each on the real wall face there
+      const jambs = [];
       for (const e of [1, -1]) {
-        const a = e * (f.hw + ARCH_W * 50);
-        if (cell(ctx.fi, ...at(f, a, 0)) === 4) out.push(box(ctx, f, a, b, 0, top, ARCH_W, ARCH_T, ctx.wallMats[1], { i: o.i, role: 'architrave', face }));
+        const w = cell(ctx.fi, ...at(f, e * (f.hw + ARCH_W * 50), 0)) === 4 ? faceAt(ctx.fi, f, e, face) : null;
+        if (w === null) continue;
+        jambs.push({ e, w });
+        out.push(box(ctx, f, e * (f.hw + ARCH_W * 50), face * (w + ARCH_T * 50), 0, top, ARCH_W, ARCH_T, ctx.wallMats[1], { i: o.i, role: 'architrave', piece: 'jamb', face, e }));
       }
-      if (lintel && !ctx.cutaway && HEAD + ARCH_W <= ctx.wallH) out.push(box(ctx, f, 0, b, HEAD, HEAD + ARCH_W, o.width + 2 * ARCH_W, ARCH_T, ctx.wallMats[1], { i: o.i, role: 'architrave', face }));
+      // the head spans the jambs drawn (or the opening's edge where one is missing), proud of both
+      if (!jambs.length || !lintel || ctx.cutaway || HEAD + ARCH_W > ctx.wallH) continue;
+      const end = e => jambs.some(j => j.e === e) ? e * (f.hw + ARCH_W * 100) : e * f.hw;
+      const a0 = end(-1), a1 = end(1), w = Math.max(...jambs.map(j => j.w));
+      out.push(box(ctx, f, (a0 + a1) / 2, face * (w + ARCH_T * 50), HEAD, HEAD + ARCH_W, (a1 - a0) / 100, ARCH_T, ctx.wallMats[1], { i: o.i, role: 'architrave', piece: 'head', face }));
     }
     return out;
   };
@@ -84,7 +107,7 @@
   const leaf = (ctx, f, o) => {
     const h = hang(ctx.fi, f);
     if (!h) return [];
-    const { e, s } = h, lp = leafPlan(f, e, s);
+    const { e, s } = h, lp = leafPlan(ctx.fi, f, e, s);
     // centre of the leaf's footprint, and the turn of its long side away from u: rotation.y turns local
     // X towards -Z, so the turn is negated when u is world X (n is +Z) and kept when u is world Z (n is +X)
     const ca = lp.h0[0] + lp.du * lp.L / 2 + lp.pu * lp.t / 2, cb = lp.h0[1] + lp.dn * lp.L / 2 + lp.pn * lp.t / 2;
