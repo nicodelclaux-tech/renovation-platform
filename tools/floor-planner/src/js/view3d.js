@@ -691,8 +691,9 @@ function fallbackViewpoint(f) {
   const F = PLAN[f], l = F.labels[defaultRoom(f)], x = l ? l.x : F.w / 2, y = l ? l.y : F.h / 2;
   return { x, y, yaw: 0, pitch: 0, eye: EYE };
 }
-/* Walk on or off. `vp` (a roomViewpoint) says where to start; by default the floor's main room. */
-function setWalk(on, vp) {
+/* Walk on or off. `vp` (a roomViewpoint of room `li`) says where to start; by default the floor's
+ * main room. */
+function setWalk(on, vp, li) {
   const was = V3.walk;
   V3.walk = on; $('walkBtn').setAttribute('aria-pressed', String(on));
   $('walkHelp').hidden = !on;
@@ -701,9 +702,12 @@ function setWalk(on, vp) {
   if (was !== on) mark3d(true);   // full-height walls while walking, the cutaway again after
   if (on) {
     const f = S.view.floor;
-    vp = vp || roomViewpoint(f, defaultRoom(f)) || fallbackViewpoint(f);
-    // start where the walker fits (the viewpoint nearly always is such a place)
-    const wk = walkable(f), p = nearestStand(wk, vp, WALK.radius, 45) || { x: vp.x, y: vp.y };
+    if (!vp) { li = defaultRoom(f); vp = roomViewpoint(f, li) || fallbackViewpoint(f); }
+    // start where the walker fits (the viewpoint nearly always is such a place), and not in a
+    // pocket the pieces close off: then in the room's largest open stretch of floor
+    const wk = walkable(f), poly = li != null && roomPoly(f, li);
+    let p = nearestStand(wk, vp, WALK.radius, 45) || { x: vp.x, y: vp.y };
+    if (poly) p = openStart(wk, p, poly) || p;
     V3.wp = p; V3.eye = vp.eye || EYE; V3.yaw = vp.yaw; V3.pitch = vp.pitch || 0;
     V3.camera.near = 0.05; V3.camera.updateProjectionMatrix();
     placeWalker();
@@ -716,14 +720,16 @@ function setWalk(on, vp) {
 /* "Go to room": walk from the room's best viewpoint. */
 function goToRoom(li) {
   const vp = roomViewpoint(S.view.floor, li);
-  if (vp) setWalk(true, vp);
+  if (vp) setWalk(true, vp, li);
 }
-/* While walking: walk along a route to the room's best viewpoint, turning to its view at the end
- * (straight there when no route reaches it). */
+/* While walking: walk along a route to the room's best viewpoint (or, when pieces close it off, the
+ * nearest open floor of the room), turning to its view at the end (straight there when no route
+ * reaches it). */
 function walkToRoom(li) {
-  const vp = roomViewpoint(S.view.floor, li);
+  const f = S.view.floor, vp = roomViewpoint(f, li), poly = roomPoly(f, li);
   if (!vp) return;
-  if (!glideTo({ x: vp.x, y: vp.y }, vp.yaw)) setWalk(true, vp);
+  const to = (poly && openStart(walkable(f), vp, poly)) || vp;
+  if (!glideTo({ x: to.x, y: to.y }, vp.yaw)) setWalk(true, vp, li);
 }
 /* Glide along a route from the walker to plan point p (snapped to where the walker fits); false when
  * no route reaches it. */
@@ -821,4 +827,4 @@ function exportScene() {
 function disposeExport(root) { disposeGroup(root); }
 
 // handles for automated checks
-Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RUG_TEX.size, roomViewpoint, roomList, walkable, walkRoute, nearestStand, placeWalker, WALK, cell, tone3d, neutral3d, muted3d, EYE, floorElev, isRug });
+Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RUG_TEX.size, roomViewpoint, roomList, walkable, walkRoute, nearestStand, openStart, placeWalker, WALK, cell, tone3d, neutral3d, muted3d, EYE, floorElev, isRug });

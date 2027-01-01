@@ -1,7 +1,7 @@
 // Walking (Task 6): collision with walls and solid pieces, drag to look, click to walk along a route,
 // the plan's walker marker (live, draggable, turnable), room names as targets, keys and fields,
 // full-height walls while walking, and floor changes while walking.
-import { open, assert } from './helpers.mjs';
+import { open, assert, openCardMore } from './helpers.mjs';
 
 const settle = (page, ms = 400) => page.waitForTimeout(ms);
 const R = 28;   // body radius, cm
@@ -55,20 +55,31 @@ const planToWorld = (page, x, y, up = 0) => page.evaluate(([x, y, up]) => { cons
 //    the walker never ends inside a wall. W/S and the arrows move, ← → turn, Q/E change eye height.
 export async function wallsBlockWalking() {
   const { page, errors } = await walking();
-  // the nearest wall ahead of some direction from the start, within 2.5 m and no piece in between
+  // a spot near the start squarely facing a wall 0.8–2.5 m ahead, the body clear all the way (no piece beside
+  // the way) and no door opening there
   const probe = await page.evaluate(() => {
-    const V = planner.v3, f = planner.state.view.floor, wk = V.walkable(f), p = V.wp;
-    for (let i = 0; i < 16; i++) {
-      const a = i / 16 * Math.PI * 2, dx = Math.cos(a), dy = Math.sin(a);
-      let d = 0; while (d < 250 && wk.canStand(p.x + dx * d, p.y + dy * d, 0, false)) d += 1;
-      if (d >= 250 || d < 80) continue;
-      let ok = true; for (let s = 0; s < d; s += 5) if (!wk.canStand(p.x + dx * s, p.y + dy * s, 0)) ok = false;
-      if (ok) return { d, a, yaw: Math.atan2(-dx, -dy) };
+    const V = planner.v3, f = planner.state.view.floor, wk = V.walkable(f), s = V.wp;
+    for (let ring = 0; ring < 400; ring += 20) for (let j = 0; j < Math.max(1, ring / 5); j++) {
+      const b = j / Math.max(1, ring / 5) * Math.PI * 2, p = { x: s.x + Math.cos(b) * ring, y: s.y + Math.sin(b) * ring };
+      if (!wk.canStand(p.x, p.y, 28)) continue;
+      // along an axis, so sliding along the wall (axis by axis) adds nothing in that direction
+      for (let i = 0; i < 4; i++) {
+        const a = i / 4 * Math.PI * 2, dx = Math.round(Math.cos(a)), dy = Math.round(Math.sin(a));
+        let d = 0; while (d < 250 && wk.canStand(p.x + dx * d, p.y + dy * d, 0, false)) d += 1;
+        if (d >= 250 || d < 80) continue;
+        let ok = true; for (let t = 0; t < d - 32; t += 5) if (!wk.canStand(p.x + dx * t, p.y + dy * t, 28)) ok = false;
+        // a plain wall: nothing passable 40 cm either side of the hit point
+        for (const side of [-40, 40]) if (wk.canStand(p.x + dx * (d + 20) - dy * side, p.y + dy * (d + 20) + dx * side, 0, false)) ok = false;
+        // and no door gap within 80 cm of where it should stop (doorways let the walker squeeze)
+        const hx = p.x + dx * (d - 28), hy = p.y + dy * (d - 28);
+        if (planner.plan[f].gaps.some(([x, y, w, h]) => Math.hypot(Math.max(x - hx, 0, hx - x - w), Math.max(y - hy, 0, hy - y - h)) < 80)) ok = false;
+        if (ok) return { p, d, a, yaw: Math.atan2(-dx, -dy) };
+      }
     }
     return null;
   });
-  assert(probe, 'a wall ahead of the start in some direction');
-  const s0 = await state(page);
+  assert(probe, 'a wall ahead of a spot near the start');
+  const s0 = probe.p;
   await pose(page, s0.x, s0.y, probe.yaw);
   await page.locator('#view3d').focus();
   await page.keyboard.down('w'); await settle(page, 3500); await page.keyboard.up('w'); await settle(page, 400);
@@ -114,6 +125,46 @@ export async function piecesBlockRugsDoNot() {
   assert(r.sofaNoPieces, '(the sofa stands on open floor)');
   assert(r.rug && r.rugFree, 'a rug does not block');
   assert(r.escape, 'a walker inside a piece may walk out of it');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 2b. Only door openings let the walker squeeze through: a 40 cm gap between two solid pieces in
+//     open floor blocks (keys and routes go round), while the narrow splayed doorway from the
+//     reception room to the hall stays passable.
+export async function gapBetweenPiecesBlocks() {
+  const { page, errors } = await walking();
+  // an empty ground floor but for two 1.2 m cabinets side by side, 40 cm apart
+  await page.evaluate(() => {
+    const L = planner.layout(), f = planner.state.view.floor;
+    L.items = L.items.filter(i => i.f !== f);
+    for (const x of [160, 320]) L.items.push({ id: 'gap' + x, ref: 'box', f, x, y: 1030, w: 120, d: 60, h: 90, rot: 0 });
+  });
+  const r = await page.evaluate(() => {
+    const V = planner.v3, f = planner.state.view.floor, wk = V.walkable(f);
+    const path = V.walkRoute(wk, { x: 240, y: 920 }, { x: 240, y: 1150 });
+    let through = 0;
+    if (path) for (let i = 1; i < path.length; i++) for (let k = 0; k <= 40; k++) {
+      const p = path[i - 1], q = path[i], x = p.x + (q.x - p.x) * k / 40, y = p.y + (q.y - p.y) * k / 40;
+      if (x > 220 && x < 260 && y > 1000 && y < 1060) through++;
+    }
+    return { solid: planner.layout().items.filter(i => i.id.startsWith('gap')).length, mid: wk.canStand(240, 1030, 28), sides: wk.canStand(240, 920, 28) && wk.canStand(240, 1150, 28), path: !!path, through };
+  });
+  assert(r.sides, '(both ends are open floor)');
+  assert(!r.mid, 'the walker does not fit in the gap between the pieces');
+  assert(r.path && r.through === 0, `the route goes round the pieces, not between them (${r.through} points in the gap)`);
+  // walking straight at the gap stops in front of it
+  await pose(page, 240, 930, Math.PI);
+  await page.locator('#view3d').focus();
+  await page.keyboard.down('w'); await settle(page, 2500); await page.keyboard.up('w'); await settle(page, 300);
+  const s = await state(page);
+  // (it may come up until the pieces' corners, 20 cm either side, are a body radius away)
+  assert(s.y < 1000 - Math.sqrt(28 * 28 - 20 * 20) + 1 && s.y > 940, `W stops in front of the gap: y ${s.y.toFixed(0)}`);
+  // the doorway to the hall (about 61 cm across its splay, narrower than the body) is passable
+  const hall = await page.evaluate(() => {
+    const V = planner.v3, f = planner.state.view.floor, li = planner.plan[f].labels.findIndex(l => l.n === 'Hall');
+    return !!V.walkRoute(V.walkable(f), { x: 240, y: 920 }, V.roomViewpoint(f, li));
+  });
+  assert(hall, 'the narrow doorway to the hall stays passable');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
@@ -262,6 +313,31 @@ export async function walkerMarker() {
   const s5 = await state(page);
   assert(Math.abs(Math.sin((s5.yaw - Math.atan2(-1, 0)) / 2)) < 0.02, `faces east (plan +x) after turning: yaw ${s5.yaw.toFixed(2)}`);
   assert(Math.hypot(s5.x - s4.x, s5.y - s4.y) < 0.01, 'turning does not move');
+  // the plan keeps the pointer while a marker drag leaves it: turning goes on over the 3D pane, and
+  // the release there ends the drag
+  const planR = await page.evaluate(() => { const r = document.getElementById('plan').getBoundingClientRect(); return { r: r.right, b: r.bottom }; });
+  const rim2 = await page.evaluate(() => { const r = document.querySelector('#lyWalk [data-walker="turn"]').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; });
+  const out = { x: planR.r + 150, y: c.y + (planR.r + 150 - c.x) };   // south-east of the walker, beyond the plan
+  assert(out.y < planR.b + 200, '(a point south-east of the walker on screen)');
+  await page.mouse.move(rim2.x, rim2.y); await page.mouse.down();
+  await page.mouse.move(c.x + 60, c.y + 30); await page.mouse.move(planR.r + 20, c.y + (planR.r + 20 - c.x)); await page.mouse.move(out.x, out.y);
+  const outside = await page.evaluate(([x, y]) => !document.getElementById('plan').contains(document.elementFromPoint(x, y)), [out.x, out.y]);
+  assert(outside, 'the pointer is off the plan');
+  const s6 = await state(page);
+  assert(Math.abs(Math.sin((s6.yaw - Math.atan2(-1, -1)) / 2)) < 0.02, `turned on to face south-east off the plan: yaw ${s6.yaw.toFixed(2)}`);
+  await page.mouse.up();
+  await page.mouse.move(c.x, c.y - 100); await settle(page, 100);
+  assert.equal((await state(page)).yaw, s6.yaw, 'the release off the plan ended the drag');
+  // the same for the dot: dragged off the plan it stays where it last fitted, and lets go there
+  const d0 = await planScreen(page, s6.x, s6.y);
+  await page.mouse.move(d0.x, d0.y); await page.mouse.down();
+  await page.mouse.move(d0.x + 5, d0.y + 5); await page.mouse.move(out.x, out.y);
+  const s7 = await state(page);
+  await page.mouse.up();
+  await page.mouse.move(d0.x - 40, d0.y); await settle(page, 100);
+  const s8 = await state(page);
+  assert(Math.hypot(s8.x - s7.x, s8.y - s7.y) < 0.01, 'the dot let go off the plan');
+  assert(await page.evaluate(p => planner.v3.walkable(planner.state.view.floor).canStand(p.x, p.y, 28), s8), 'where the walker fits');
   // gone when the walk ends
   await page.keyboard.press('Escape'); await settle(page, 200);
   assert.equal(await marker(), null, 'no marker after the walk');
@@ -281,11 +357,24 @@ export async function keysIgnoredInFields() {
   assert(typed.includes('w') && typed.includes('d'), 'the field got the keys: ' + typed);
   assert(await page.evaluate(() => planner.v3.walk), 'still walking');
   await page.fill('#libSearch', '');
-  // a select keeps its keys while focused, then gives them back after a choice
-  await page.focus('#roomGo'); await page.keyboard.press('ArrowDown');
+  // a focused select keeps the keys: the card's Move to floor (no option starts with W A D Q E,
+  // so the keys neither walk nor change it)
+  const sofa = await page.evaluate(() => { const i = planner.floorItems().find(i => /sofa/.test(i.ref)); return { id: i.id, x: i.x, y: i.y, f: i.f }; });
+  const sp = await planScreen(page, sofa.x, sofa.y);
+  await page.mouse.click(sp.x, sp.y); await settle(page, 200);
+  assert.equal((await page.evaluate(() => [...planner.state.sel])).join(), sofa.id, 'the sofa is selected');
+  await openCardMore(page);
+  await page.focus('#fFloor');
+  const s2a = await state(page);
+  for (const k of ['w', 'a', 'd', 'q', 'e']) { await page.keyboard.down(k); await settle(page, 150); await page.keyboard.up(k); }
+  await settle(page, 300);
   const s2 = await state(page);
-  assert(Math.hypot(s2.x - s0.x, s2.y - s0.y) < 0.01, 'no walking while a select is focused');
-  await page.selectOption('#roomGo', { label: 'Reception room' }); await settle(page, 300);
+  assert(Math.hypot(s2.x - s2a.x, s2.y - s2a.y) < 0.01 && s2.yaw === s2a.yaw && s2.eye === s2a.eye, 'no walking while a select is focused');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'fFloor', 'the select kept focus');
+  assert.equal(await page.evaluate(id => planner.layout().items.find(i => i.id === id).f, sofa.id), sofa.f, 'and its value');
+  // after a choice the select gives up focus, and W walks
+  await page.selectOption('#roomGo', { label: 'Hall' }); await settle(page, 300);
+  assert(await page.evaluate(() => document.activeElement !== document.getElementById('roomGo')), 'the select is blurred after a change');
   const a = await state(page);
   await page.keyboard.down('w'); await settle(page, 800); await page.keyboard.up('w'); await settle(page, 300);
   const b = await state(page);

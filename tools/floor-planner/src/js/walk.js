@@ -8,8 +8,9 @@
 /* Walker values (the reference's, in cm and m): body radius, walk speed, turn and eye-lift rates,
  * drag-to-look rate, pitch limit, eye height limits, and the most a click may move (px). */
 const WALK = { radius: 28, speed: 140, turn: 1.4, lift: 60, look: 0.0035, pitch: 1.3, eyeMin: 0.9, eyeMax: 2.2, clickPx: 4 };
-/* In a passage narrower than the body (the redrawn plans' doorways are often 55–65 cm, and pieces
- * leave narrow gaps), the walker turns sideways: there it needs only this much clear (cm). */
+/* In a doorway narrower than the body (the redrawn plans' doorways are often 55–65 cm), the walker
+ * turns sideways: there it needs only this much clear of the walls (cm). Pieces always keep the
+ * full radius. */
 const SQUEEZE = 16;
 /* Route grid pitch, how far a click may be moved to a place you can stand, clearance sample step (cm). */
 const ROUTE_CELL = 15, ROUTE_SNAP = 45, ROUTE_SAMPLE = 5;
@@ -20,8 +21,8 @@ const inRect = (r, x, y) => x >= r[0] && x <= r[2] && y >= r[1] && y <= r[3];
 /*
  * Where a person can stand on floor f: on a room or outdoor floor or in a doorway, with `radius`
  * clear of walls, windows, joinery and sanitaryware (the occupancy raster) and, unless `pieces` is
- * false, of solid furniture (rugs, zones and surfaces do not block); or SQUEEZE clear where pinched
- * between obstacles on opposite sides. Moves slide along obstacles.
+ * false, of solid furniture (rugs, zones and surfaces do not block). In a door opening the walls
+ * need only SQUEEZE clear (pieces still the full radius). Moves slide along obstacles.
  * Returns {canStand(x, y, radius, pieces = true), move(from, to, radius), w, h}.
  */
 function walkable(f) {
@@ -39,33 +40,41 @@ function walkable(f) {
     const fl = (px, py) => { const k = cell(f, px, py); return k === 1 || k === 2; };
     return c === 0 && ((fl(x - 6, y) && fl(x + 6, y)) || (fl(x, y - 6) && fl(x, y + 6)));
   };
-  const canStand = (x, y, r, pieces = true) => {
-    // the pieces within reach of this test, then: open floor here, and not in one of them
-    const R = r + 20, near = pieces ? items.filter(({ box: b }) => x > b[0] - R && x < b[2] + R && y > b[1] - R && y < b[3] + R).map(n => n.it) : [];
-    const open = (px, py) => floorAt(px, py) && !near.some(it => containsPoint(it, px, py));
-    if (!open(x, y)) return false;
-    if (r <= 0) return true;
-    // clear all round: a ring at the radius (16 points) and one at half of it (8 points)
-    const ring = q => {
-      for (let k = 0; k < 16; k++) {
-        const a = k * Math.PI / 8, c = Math.cos(a), s = Math.sin(a);
-        if (!open(x + c * q, y + s * q) || (!(k % 2) && !open(x + c * q / 2, y + s * q / 2))) return false;
-      }
-      return true;
-    };
-    if (ring(r)) return true;
-    // squeezing through: SQUEEZE clear, and pinched, i.e. every direction blocked within the radius
-    // has an obstacle roughly the other way (within 45°) too, within the radius and 20 cm: a passage
-    // under ~76 cm wide, such as a doorway or a gap between pieces; a lone wall, piece or corner
-    // keeps the whole radius clear
-    if (r <= SQUEEZE || !ring(SQUEEZE)) return false;
-    const blockedWithin = a => { const c = Math.cos(a), s = Math.sin(a); for (let d = 2; d <= R; d += 2) if (!open(x + c * d, y + s * d)) return true; return false; };
+  // a wall (not joinery, not a piece) or a window at (x, y): what door openings are cut in
+  const wallAt = (x, y) => windows.some(r => inRect(r, x, y)) || (!doors.some(r => inRect(r, x, y)) && cell(f, x, y) === 4);
+  const nearDoor = (x, y, r) => doors.some(d => Math.hypot(Math.max(d[0] - x, 0, x - d[2]), Math.max(d[1] - y, 0, y - d[3])) <= r);
+  // every test point: on a ring at q (16 points) and one at half of it (8 points)
+  const ringOk = (x, y, q, ok) => {
     for (let k = 0; k < 16; k++) {
-      const a = k * Math.PI / 8;
-      if (open(x + Math.cos(a) * r, y + Math.sin(a) * r)) continue;
-      if (![-2, -1, 0, 1, 2].some(j => blockedWithin(a + Math.PI + j * Math.PI / 8))) return false;
+      const a = k * Math.PI / 8, c = Math.cos(a), s = Math.sin(a);
+      if (!ok(x + c * q, y + s * q) || (!(k % 2) && !ok(x + c * q / 2, y + s * q / 2))) return false;
     }
     return true;
+  };
+  /* In a door opening: walls on opposite sides. Every direction in which a wall is within r has a
+   * wall roughly the other way too (within 45°), within r + 20 cm: an opening under ~76 cm wide.
+   * Door gaps the plan data lists count, and so do openings it misses (a splayed doorway). */
+  const inOpening = (x, y, r) => {
+    if (nearDoor(x, y, r)) return true;
+    const wallWithin = (a, D) => { const c = Math.cos(a), s = Math.sin(a); for (let d = 2; d <= D; d += 2) if (wallAt(x + c * d, y + s * d)) return true; return false; };
+    let walls = 0;
+    for (let k = 0; k < 16; k++) {
+      const a = k * Math.PI / 8;
+      if (!wallWithin(a, r)) continue;
+      walls++;
+      if (![-2, -1, 0, 1, 2].some(j => wallWithin(a + Math.PI + j * Math.PI / 8, r + 20))) return false;
+    }
+    return walls > 0;
+  };
+  const canStand = (x, y, r, pieces = true) => {
+    // the pieces within reach of this test
+    const near = pieces ? items.filter(({ box: b }) => x > b[0] - r && x < b[2] + r && y > b[1] - r && y < b[3] + r).map(n => n.it) : [];
+    // pieces always keep the whole radius clear (their footprints' exact distance)
+    if (!floorAt(x, y) || near.some(it => pieceDist(it, x, y) < Math.max(r, 1e-9))) return false;
+    if (r <= 0) return true;
+    if (ringOk(x, y, r, floorAt)) return true;
+    // squeezing through a door opening: the walls only SQUEEZE clear
+    return r > SQUEEZE && ringOk(x, y, SQUEEZE, floorAt) && inOpening(x, y, r);
   };
   return {
     canStand, w: F.w, h: F.h,
@@ -90,6 +99,47 @@ function nearestStand(wk, p, r = WALK.radius, reach = 120) {
     for (let i = 0; i < n; i++) { const a = i / n * 2 * Math.PI, q = { x: p.x + Math.cos(a) * d, y: p.y + Math.sin(a) * d }; if (wk.canStand(q.x, q.y, r)) return q; }
   }
   return null;
+}
+
+/* Distance (cm) from (x, y) to a piece's footprint; 0 inside it. */
+function pieceDist(it, x, y) {
+  const [lx, ly] = toLocal(it, x, y);
+  return Math.hypot(Math.max(Math.abs(lx) - it.w / 2, 0), Math.max(Math.abs(ly) - it.d / 2, 0));
+}
+
+/* A start at p that is not hemmed in by pieces: p itself when at least MIN_ROOM cells (about 3 m²)
+ * of floor can be walked to from it; otherwise the point of the room (flat polygon `poly`, cm)
+ * nearest p in the largest stretch of floor the walker can move about in. null if nowhere fits. */
+const MIN_ROOM = 150;
+function openStart(wk, p, poly, r = WALK.radius) {
+  const xs = poly.filter((_, k) => !(k % 2)), ys = poly.filter((_, k) => k % 2);
+  const x0 = Math.min(...xs), y0 = Math.min(...ys), nx = Math.ceil((Math.max(...xs) - x0) / ROUTE_CELL) + 1, ny = Math.ceil((Math.max(...ys) - y0) / ROUTE_CELL) + 1;
+  const at = i => ({ x: x0 + (i % nx) * ROUTE_CELL, y: y0 + Math.floor(i / nx) * ROUTE_CELL });
+  const ok = new Int8Array(nx * ny).fill(-1), comp = new Int32Array(nx * ny).fill(-1);
+  const free = i => { if (ok[i] < 0) { const c = at(i); ok[i] = pointInPoly(c.x, c.y, poly) && wk.canStand(c.x, c.y, r) ? 1 : 0; } return ok[i] === 1; };
+  const fill = (s, id) => {
+    const q = [s]; comp[s] = id; let n = 0;
+    while (q.length) {
+      const i = q.pop(); n++;
+      const x = i % nx, y = Math.floor(i / nx);
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const X = x + dx, Y = y + dy, j = Y * nx + X;
+        if (X >= 0 && Y >= 0 && X < nx && Y < ny && comp[j] < 0 && free(j)) { comp[j] = id; q.push(j); }
+      }
+    }
+    return n;
+  };
+  const sizes = [];
+  for (let i = 0; i < nx * ny; i++) if (comp[i] < 0 && free(i)) sizes.push(fill(i, sizes.length));
+  if (!sizes.length) return null;
+  // the component p is in (the free cell nearest it, if clear in a straight line)
+  let near = -1, nd = Infinity;
+  for (let i = 0; i < nx * ny; i++) if (comp[i] >= 0) { const c = at(i), d = Math.hypot(c.x - p.x, c.y - p.y); if (d < nd && (d < 1 || clearLine(wk, p, c, r))) { nd = d; near = i; } }
+  if (near >= 0 && nd <= ROUTE_CELL && sizes[comp[near]] >= MIN_ROOM) return { x: p.x, y: p.y };
+  const big = sizes.indexOf(Math.max(...sizes));
+  let best = null, bd = Infinity;
+  for (let i = 0; i < nx * ny; i++) if (comp[i] === big) { const c = at(i), d = Math.hypot(c.x - p.x, c.y - p.y); if (d < bd) { bd = d; best = c; } }
+  return best;
 }
 
 /* A straight walk from a to b keeps `r` clear all the way. */
