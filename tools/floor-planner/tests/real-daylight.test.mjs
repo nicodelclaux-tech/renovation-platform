@@ -1,0 +1,121 @@
+// Daylight while walking (3D realism plan, Task 6): a soft light patch on the floor inside every
+// window and up to four shadowless lights at the nearest windows, only while walking on that floor.
+// The overview and the export get no added lights, and an idle walk view renders nothing.
+import { open, assert } from './helpers.mjs';
+
+const settle = (page, ms = 400) => page.waitForTimeout(ms);
+const rebuilt = page => page.waitForFunction(() => !planner.v3.dirtyBuild && !planner.v3.dirtyFurn, null, { timeout: 6000 });
+/* Lights in the scene that the app did not start with (the sun is the only one it makes). */
+const addedLights = page => page.evaluate(() => {
+  const out = []; planner.v3.scene.traverse(o => { if (o.isLight && o !== planner.v3.sun) out.push({ type: o.type, name: o.name, cast: o.castShadow }); });
+  return out;
+});
+async function walking(page) {
+  await page.click('[data-mode="3d"]'); await settle(page, 900);
+  await page.click('#walkBtn'); await settle(page, 500); await rebuilt(page);
+}
+
+// 1. In a fixed walk view up the ground floor's reception room towards its front window, the floor
+//    within 1 m of a window is at least 10% brighter than the floor 3 m or more from every window.
+export async function brighterByWindows() {
+  const { page, errors } = await open();
+  assert.equal(await page.evaluate(() => planner.state.view.floor), 1, 'ground floor');
+  await walking(page);
+  const r = await page.evaluate(() => {
+    const V = planner.v3, f = 1, F = planner.plan[f], o = F.origin;
+    const room = F.areas.find(a => a.k === 'living').p;
+    V.wp = { x: 200, y: 950 }; V.yaw = 0; V.pitch = -0.3; V.eye = 1.6; V.placeWalker();
+    V.camera.updateMatrixWorld();
+    V.renderer.render(V.scene, V.camera);
+    const el = V.renderer.domElement, W = el.width, H = el.height;
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'); g.drawImage(el, 0, 0); const px = g.getImageData(0, 0, W, H).data;
+    // windows as floor segments along their long side (plan cm)
+    const wins = F.gaps.filter(w => w[4]).map(([x, y, w, h]) => w >= h ? [x, y + h / 2, x + w, y + h / 2] : [x + w / 2, y, x + w / 2, y + h]);
+    const segDist = (x, y, [ax, ay, bx, by]) => { const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy))); return Math.hypot(x - ax - t * dx, y - ay - t * dy); };
+    const ray = new THREE.Raycaster(), near = [], far = [];
+    const xs = room.filter((_, i) => i % 2 === 0), ys = room.filter((_, i) => i % 2);
+    for (let y = Math.min(...ys); y <= Math.max(...ys); y += 8) for (let x = Math.min(...xs); x <= Math.max(...xs); x += 8) {
+      const d = Math.min(...wins.map(s => segDist(x, y, s)));
+      const cls = d <= 100 ? near : d >= 300 ? far : null; if (!cls) continue;
+      const p = new THREE.Vector3((o[0] + x) / 100, 0, (o[1] + y) / 100), s = p.clone().project(V.camera);
+      if (Math.abs(s.x) > 0.98 || Math.abs(s.y) > 0.98 || s.z > 1) continue;
+      // only floor the camera sees (no piece, rug or wall in the way)
+      const dir = p.clone().sub(V.camera.position), dist = dir.length();
+      ray.set(V.camera.position, dir.normalize());
+      const hit = ray.intersectObjects([V.building, V.furniture], true).find(h => !h.object.userData.contact);
+      if (!hit || Math.abs(hit.distance - dist) > 0.05) continue;
+      const sx = Math.round((s.x + 1) / 2 * W), sy = Math.round((1 - s.y) / 2 * H), k = (sy * W + sx) * 4;
+      cls.push(0.2126 * px[k] + 0.7152 * px[k + 1] + 0.0722 * px[k + 2]);
+    }
+    const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
+    return { near: mean(near), far: mean(far), nNear: near.length, nFar: far.length };
+  });
+  assert(r.nNear >= 30 && r.nFar >= 30, 'enough visible floor samples: ' + JSON.stringify(r));
+  assert(r.near >= r.far * 1.1, `floor by the window is ≥ 10% brighter: ${JSON.stringify(r)}`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 2. The overview (before and after a walk) and the export add no lights and no light patches, and
+//    leaving the walk puts the exposure back.
+export async function noDaylightOutsideWalk() {
+  const { page, errors } = await open();
+  await page.click('[data-mode="3d"]'); await settle(page, 900);
+  const before = await page.evaluate(() => ({ exposure: planner.v3.renderer.toneMappingExposure, sun: planner.v3.sun.color.getHex() }));
+  assert.equal((await addedLights(page)).length, 0, 'overview: no added lights');
+  const patches = () => page.evaluate(() => { let n = 0; planner.v3.building.traverse(o => { if (o.material && o.material.name === 'day_patch') n++; }); return n; });
+  assert.equal(await patches(), 0, 'overview: no light patches');
+  await page.click('#walkBtn'); await settle(page, 500); await rebuilt(page);
+  assert((await addedLights(page)).length >= 1, 'walking: daylight lights are there');
+  assert((await patches()) >= 1, 'walking: light patches are there');
+  // the export, taken while walking, has none
+  const ex = await page.evaluate(() => {
+    const g = planner.v3.exportScene(); let lights = 0, patch = 0;
+    g.traverse(o => { if (o.isLight) lights++; if (o.material && o.material.name === 'day_patch') patch++; });
+    planner.v3.disposeExport(g); return { lights, patch };
+  });
+  assert(ex.lights === 0 && ex.patch === 0, 'export: no lights or patches ' + JSON.stringify(ex));
+  await page.click('#walkBtn'); await settle(page, 500); await rebuilt(page);
+  assert.equal((await addedLights(page)).length, 0, 'overview after walking: no added lights');
+  assert.equal(await patches(), 0, 'overview after walking: no light patches');
+  const after = await page.evaluate(() => ({ exposure: planner.v3.renderer.toneMappingExposure, sun: planner.v3.sun.color.getHex() }));
+  assert(after.exposure === before.exposure && after.sun === before.sun, `exposure and sun are put back: ${JSON.stringify({ before, after })}`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 3. At most four added lights while walking, on every floor, none casting shadows.
+export async function lightBudget() {
+  const { page, errors } = await open();
+  await walking(page);
+  const n = await page.evaluate(() => planner.plan.length);
+  let most = 0;
+  for (let f = 0; f < n; f++) {
+    await page.evaluate(f => { planner.state.view.floor = f; planner.renderAll(); planner.v3.dirtyBuild = true; planner.v3.needRender = true; }, f);
+    await rebuilt(page);
+    const L = await addedLights(page);
+    assert(L.length <= 4, `floor ${f}: ≤ 4 added lights, got ${L.length}`);
+    assert(L.every(l => !l.cast), `floor ${f}: no added light casts shadows`);
+    most = Math.max(most, L.length);
+  }
+  assert(most >= 1, 'some floor has daylight lights');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 4. Once the walker stands still (and once walking ends), 30 frames pass without a render.
+export async function idleStaysIdleWithDaylight() {
+  const { page, errors } = await open();
+  await walking(page);
+  const idleRenders = () => page.evaluate(() => new Promise(res => {
+    const r = planner.v3.renderer, orig = r.render; let n = 0, frames = 0;
+    r.render = function (...a) { n++; return orig.apply(this, a); };
+    const tick = () => { if (++frames >= 30) { r.render = orig; res(n); } else requestAnimationFrame(tick); };
+    requestAnimationFrame(tick);
+  }));
+  // walk a little (the lights re-aim), then stand still
+  await page.evaluate(() => { const V = planner.v3; V.wp = { x: V.wp.x, y: V.wp.y + 120 }; V.placeWalker(); });
+  await settle(page, 600);
+  assert.equal(await idleRenders(), 0, 'walking, standing still: no renders');
+  await page.click('#walkBtn'); await settle(page, 800); await rebuilt(page); await settle(page, 400);
+  assert.equal(await idleRenders(), 0, 'after walking: no renders');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
