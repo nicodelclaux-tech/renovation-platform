@@ -266,7 +266,7 @@ function radiatorIcon(w, d, c) {
   return s;
 }
 function zoneIcon(w, d) {
-  return R(-w / 2, -d / 2, w, d, 'url(#hatchZone)', { s: '#c98a00', sw: 1.2 });
+  return R(-w / 2, -d / 2, w, d, 'url(#hatchZone)', { s: '#9b5a3c', sw: 1.2 });
 }
 function sectionalIcon(w, d, c) {
   const X = -w / 2, Y = -d / 2, t = Math.min(100, d * 0.48), line = shade(c, -0.22);

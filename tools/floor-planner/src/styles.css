@@ -205,7 +205,8 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .notecard{all:unset;cursor:pointer;display:grid;grid-template-columns:22px minmax(0,1fr);gap:8px;font-size:13px;line-height:1.4;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--panel)}
 .notecard:hover{background:var(--hover)}
 .notecard i{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;color:#fff;font-style:normal;font-weight:800;font-size:11px}
-.kind-keep{background:#1a7a50}.kind-compromise{background:#a35f00}.kind-unplaced{background:#c8402f}.kind-note{background:#2b6cb0}
+/* note kinds, as NOTE_COLOURS in plan2d.js (ok, accent, warning, sub) */
+.kind-keep{background:#2e7048}.kind-compromise{background:#9b5a3c}.kind-unplaced{background:#b3261e}.kind-note{background:#6b5f53}
 .intro{font-size:13px;color:var(--sub);line-height:1.5}
 
 /* ---------- stage ---------- */
@@ -260,20 +261,25 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .legend i{width:12px;height:10px;border-radius:2px;display:inline-block}
 
 /* plan elements */
-#lyLabels,#lyClear,.selbox,.marquee,.guide,.dim,.lockmark{pointer-events:none}
+#lyLabels,#lyClear,.selbox,.hoverbox,.marquee,.guide,.dim,.lockmark{pointer-events:none}
 .measure .mhit{pointer-events:stroke}
 .item .hit{cursor:move}
 .item.locked .hit{cursor:not-allowed}
 .item .badframe{stroke:var(--bad);stroke-width:2;stroke-dasharray:5 3}
-.selbox{fill:none;stroke:var(--accent);stroke-width:2}
+.selbox{fill:var(--accent);fill-opacity:.08;stroke:var(--accent);stroke-width:1.5}
+line.selbox{fill:none}
+.hoverbox{fill:none;stroke:var(--muted);stroke-width:1}
+/* clearance footprints: dashed, accent when there is room, warning when there is not */
+.clr{fill:url(#hatchClear);stroke:var(--accent);stroke-width:1;stroke-dasharray:4 3}
+.clr.bad{fill:url(#hatchBad);stroke:var(--warning)}
 .handle{fill:#fff;stroke:var(--accent);stroke-width:1.5;cursor:pointer}
 .handle.rot{fill:var(--accent);cursor:grab}
 .marquee{fill:rgba(155,90,60,.1);stroke:var(--accent);stroke-width:1;stroke-dasharray:4 3}
-.guide{stroke:#ff3d7f;stroke-width:1;stroke-dasharray:3 3}
+.guide{stroke:var(--measure);stroke-width:1;stroke-dasharray:3 3}
 .dim line{stroke:var(--ink);stroke-width:1.2}
 .dim rect{fill:var(--ink)}.dim text{fill:var(--panel);font-family:var(--font);font-weight:800;text-anchor:middle;font-variant-numeric:tabular-nums}
-.dim.auto line{stroke:#1f6f8b}.dim.auto rect{fill:#1f6f8b}.dim.auto text{fill:#fff}
-.dim.tight line{stroke:#b3261e}.dim.tight rect{fill:#b3261e}.dim.tight text{fill:#fff}
+.dim.auto line{stroke:var(--measure)}.dim.auto rect{fill:var(--measure)}.dim.auto text{fill:var(--accent-ink)}
+.dim.tight line{stroke:var(--warning)}.dim.tight rect{fill:var(--warning)}.dim.tight text{fill:var(--accent-ink)}
 .dim.user line{stroke:var(--ink)}.dim.user rect{fill:var(--ink)}.dim.user text{fill:var(--paper)}
 .measure{cursor:pointer}.measure .mhit{stroke:transparent}
 .measure.on .dim.user line{stroke:var(--accent)}.measure.on .dim.user rect{fill:var(--accent)}.measure.on .dim.user text{fill:var(--accent-ink)}

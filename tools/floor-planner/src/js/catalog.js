@@ -116,7 +116,7 @@ const CATALOGUE_ROWS = [
   ['car', 'Car (parking check)', 'outdoor', 'car', 180, 450, 150, '#5d6b78', {}],
 
   ['radiator', 'Radiator', 'other', 'radiator', 100, 10, 60, '#f2f2f2', {}],
-  ['zone', 'Keep-clear zone', 'other', 'zone', 100, 100, 1, '#e0a400', { noCollide: true }],
+  ['zone', 'Keep-clear zone', 'other', 'zone', 100, 100, 1, '#b9876e', { noCollide: true }],
   ['box', 'Custom box', 'other', 'cabinet', 100, 50, 75, '#b9b3a6', {}],
 ];
 

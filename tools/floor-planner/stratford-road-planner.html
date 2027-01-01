@@ -213,7 +213,8 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .notecard{all:unset;cursor:pointer;display:grid;grid-template-columns:22px minmax(0,1fr);gap:8px;font-size:13px;line-height:1.4;padding:8px;border-radius:8px;border:1px solid var(--line);background:var(--panel)}
 .notecard:hover{background:var(--hover)}
 .notecard i{width:22px;height:22px;border-radius:50%;display:grid;place-items:center;color:#fff;font-style:normal;font-weight:800;font-size:11px}
-.kind-keep{background:#1a7a50}.kind-compromise{background:#a35f00}.kind-unplaced{background:#c8402f}.kind-note{background:#2b6cb0}
+/* note kinds, as NOTE_COLOURS in plan2d.js (ok, accent, warning, sub) */
+.kind-keep{background:#2e7048}.kind-compromise{background:#9b5a3c}.kind-unplaced{background:#b3261e}.kind-note{background:#6b5f53}
 .intro{font-size:13px;color:var(--sub);line-height:1.5}
 
 /* ---------- stage ---------- */
@@ -268,20 +269,25 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .legend i{width:12px;height:10px;border-radius:2px;display:inline-block}
 
 /* plan elements */
-#lyLabels,#lyClear,.selbox,.marquee,.guide,.dim,.lockmark{pointer-events:none}
+#lyLabels,#lyClear,.selbox,.hoverbox,.marquee,.guide,.dim,.lockmark{pointer-events:none}
 .measure .mhit{pointer-events:stroke}
 .item .hit{cursor:move}
 .item.locked .hit{cursor:not-allowed}
 .item .badframe{stroke:var(--bad);stroke-width:2;stroke-dasharray:5 3}
-.selbox{fill:none;stroke:var(--accent);stroke-width:2}
+.selbox{fill:var(--accent);fill-opacity:.08;stroke:var(--accent);stroke-width:1.5}
+line.selbox{fill:none}
+.hoverbox{fill:none;stroke:var(--muted);stroke-width:1}
+/* clearance footprints: dashed, accent when there is room, warning when there is not */
+.clr{fill:url(#hatchClear);stroke:var(--accent);stroke-width:1;stroke-dasharray:4 3}
+.clr.bad{fill:url(#hatchBad);stroke:var(--warning)}
 .handle{fill:#fff;stroke:var(--accent);stroke-width:1.5;cursor:pointer}
 .handle.rot{fill:var(--accent);cursor:grab}
 .marquee{fill:rgba(155,90,60,.1);stroke:var(--accent);stroke-width:1;stroke-dasharray:4 3}
-.guide{stroke:#ff3d7f;stroke-width:1;stroke-dasharray:3 3}
+.guide{stroke:var(--measure);stroke-width:1;stroke-dasharray:3 3}
 .dim line{stroke:var(--ink);stroke-width:1.2}
 .dim rect{fill:var(--ink)}.dim text{fill:var(--panel);font-family:var(--font);font-weight:800;text-anchor:middle;font-variant-numeric:tabular-nums}
-.dim.auto line{stroke:#1f6f8b}.dim.auto rect{fill:#1f6f8b}.dim.auto text{fill:#fff}
-.dim.tight line{stroke:#b3261e}.dim.tight rect{fill:#b3261e}.dim.tight text{fill:#fff}
+.dim.auto line{stroke:var(--measure)}.dim.auto rect{fill:var(--measure)}.dim.auto text{fill:var(--accent-ink)}
+.dim.tight line{stroke:var(--warning)}.dim.tight rect{fill:var(--warning)}.dim.tight text{fill:var(--accent-ink)}
 .dim.user line{stroke:var(--ink)}.dim.user rect{fill:var(--ink)}.dim.user text{fill:var(--paper)}
 .measure{cursor:pointer}.measure .mhit{stroke:transparent}
 .measure.on .dim.user line{stroke:var(--accent)}.measure.on .dim.user rect{fill:var(--accent)}.measure.on .dim.user text{fill:var(--accent-ink)}
@@ -4146,7 +4152,7 @@ const CATALOGUE_ROWS = [
   ['car', 'Car (parking check)', 'outdoor', 'car', 180, 450, 150, '#5d6b78', {}],
 
   ['radiator', 'Radiator', 'other', 'radiator', 100, 10, 60, '#f2f2f2', {}],
-  ['zone', 'Keep-clear zone', 'other', 'zone', 100, 100, 1, '#e0a400', { noCollide: true }],
+  ['zone', 'Keep-clear zone', 'other', 'zone', 100, 100, 1, '#b9876e', { noCollide: true }],
   ['box', 'Custom box', 'other', 'cabinet', 100, 50, 75, '#b9b3a6', {}],
 ];
 
@@ -4505,7 +4511,7 @@ function radiatorIcon(w, d, c) {
   return s;
 }
 function zoneIcon(w, d) {
-  return R(-w / 2, -d / 2, w, d, 'url(#hatchZone)', { s: '#c98a00', sw: 1.2 });
+  return R(-w / 2, -d / 2, w, d, 'url(#hatchZone)', { s: '#9b5a3c', sw: 1.2 });
 }
 function sectionalIcon(w, d, c) {
   const X = -w / 2, Y = -d / 2, t = Math.min(100, d * 0.48), line = shade(c, -0.22);
@@ -5043,8 +5049,9 @@ function allIssues(items = floorItems()) {
  * World units are centimetres. The camera maps world → screen with scale s.
  * ------------------------------------------------------------------------- */
 
-/* Note pin colours, shared with the exports and the inspector chips (.kind-*): white numbers on them reach 4.5:1. */
-const NOTE_COLOURS = { keep: '#1a7a50', compromise: '#a35f00', unplaced: '#c8402f', note: '#2b6cb0' };
+/* Note pin colours by kind, from the palette (ok, accent, warning, sub), shared with the exports and
+ * the inspector chips (.kind-*): white numbers on them reach 4.5:1. */
+const NOTE_COLOURS = { keep: '#2e7048', compromise: '#9b5a3c', unplaced: '#b3261e', note: '#6b5f53' };
 
 const SVGNS = 'http://www.w3.org/2000/svg';
 const cams = {};            // per-floor camera memory
@@ -5054,24 +5061,49 @@ const flatPath = flat => { let d = 'M'; for (let i = 0; i < flat.length; i += 2)
 const fmtM = cm => (cm / 100).toFixed(2) + ' m';
 const fmtCm = cm => Math.round(cm) + ' cm';
 
-/* Plan palette: one for light, one for dark. Exports always use light. */
+/* Plan palette (the reference planner's): one for light, one for its warm dark equivalent, matching
+ * the dark tokens in styles.css. Exports always use light. paper is the plan background, room the
+ * room fill (floor patterns are faint lines on it), piece/pieceLine/pieceDetail the furniture's
+ * neutral fill, outline and inner lines. */
 const PAL = {
-  light: { paper: '#f7f6f3', wall: '#15181c', detail: '#6a7077', fix: '#ffffff', fixLine: '#a3a8ae', bed: '#efe4d3', living: '#ece3d4', kitchen: '#eceae6', bath: '#e1ecf1', hall: '#e6e3dd', outdoor: '#e3e9d4', plank: '#e3d6c2', tile: '#dcdad5', grass: '#cfd9bd', label: '#15181c', sub: '#5f666e', grid: 'rgba(20,24,28,.07)', gridMajor: 'rgba(20,24,28,.13)' },
-  dark: { paper: '#121518', wall: '#e9ebee', detail: '#8c939b', fix: '#2a3037', fixLine: '#59616a', bed: '#2b2824', living: '#2b2824', kitchen: '#24262a', bath: '#1f2a30', hall: '#25262a', outdoor: '#1f261c', plank: '#34302a', tile: '#2d3034', grass: '#2a3324', label: '#eef0f2', sub: '#a0a7ae', grid: 'rgba(255,255,255,.05)', gridMajor: 'rgba(255,255,255,.1)' },
+  light: {
+    paper: '#f3eee6', room: '#fbf8f3', wall: '#2f2924', detail: '#8a7d70', fix: '#f1ebe2', fixLine: '#c4b6a4',
+    plank: '#efe6da', tile: '#ebe3d7', bath: '#f8f6f1', hall: '#f8f4ed', outdoor: '#f2f1e7', grass: '#dedfcb',
+    label: '#2a2420', sub: '#6b5f53', line: '#e2d8cb', grid: 'rgba(42,36,32,.06)', gridMajor: 'rgba(42,36,32,.11)',
+    piece: '#f7f3ec', pieceLine: '#3b332c', pieceDetail: '#a39585', accent: '#9b5a3c', warning: '#b3261e',
+  },
+  dark: {
+    paper: '#171512', room: '#211d19', wall: '#e6ddd0', detail: '#8f8273', fix: '#2b2621', fixLine: '#4a4038',
+    plank: '#2a2520', tile: '#2a2520', bath: '#1f1d1b', hall: '#1f1b18', outdoor: '#1c1d17', grass: '#2b2c22',
+    label: '#efe8de', sub: '#b3a698', line: '#3a332c', grid: 'rgba(239,232,222,.05)', gridMajor: 'rgba(239,232,222,.1)',
+    piece: '#3a332c', pieceLine: '#d9cfc2', pieceDetail: '#7d7164', accent: '#d08a68', warning: '#f07a6e',
+  },
 };
 function isDark() {
   const t = document.documentElement.dataset.theme;
   return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
 }
-function planCss(p) {
+/* Plan styles. On screen (`screen`) piece lines keep one pixel width at any zoom; in the exports they
+ * are in centimetres, so they scale with the drawing. Pieces (.ib.piece) are line drawings: every
+ * part takes the neutral fill and a thin line, the outline darker than the inner detail. Rugs keep a
+ * faint tint of their own colour so they read as rugs under the furniture; keep-clear zones a hatch. */
+function planCss(p, screen = false) {
+  const w = (px, cm) => screen ? `stroke-width:${px}px;vector-effect:non-scaling-stroke` : `stroke-width:${cm}px`;
   return `.a-bed{fill:url(#pPlank)}.a-living{fill:url(#pPlank)}.a-kitchen{fill:url(#pTile)}.a-bath{fill:url(#pTile2)}.a-hall{fill:${p.hall}}.a-outdoor{fill:url(#pGrass)}
-.pb{fill:${p.bed}}.pl{stroke:${p.plank}}.tb{fill:${p.kitchen}}.tb2{fill:${p.bath}}.tl{stroke:${p.tile}}.gb{fill:${p.outdoor}}.gl{fill:${p.grass}}
+.pb{fill:${p.room}}.pl{stroke:${p.plank}}.tb{fill:${p.room}}.tb2{fill:${p.bath}}.tl{stroke:${p.tile}}.gb{fill:${p.outdoor}}.gl{fill:${p.grass}}
 .walls{fill:${p.wall}}.detail{fill:${p.detail}}.fix{fill:${p.fix};stroke:${p.fixLine};stroke-width:.8}
-:root{--rlhalo:${p.paper}}.rl{fill:${p.label};font:700 13px Manrope,system-ui,sans-serif;text-anchor:middle}.rs{fill:${p.sub};font:500 9.5px Manrope,system-ui,sans-serif;text-anchor:middle}
+:root{--rlhalo:${p.room}}.rl{fill:${p.label};font:600 13px Manrope,system-ui,sans-serif;text-anchor:middle}.rs{fill:${p.sub};font:500 9.5px Manrope,system-ui,sans-serif;text-anchor:middle}
 .gm{stroke:${p.grid}}.gM{stroke:${p.gridMajor}}.paper{fill:${p.paper}}
-.il{font:700 9px Manrope,system-ui,sans-serif;text-anchor:middle;paint-order:stroke;stroke-linejoin:round}`;
+.il{font:700 9px Manrope,system-ui,sans-serif;text-anchor:middle;paint-order:stroke;stroke-linejoin:round;fill:${p.label};stroke:${p.piece}}
+.ib.piece [fill]:not([fill=none]){fill:${p.piece}}
+.ib.piece *{stroke:${p.pieceDetail};${w(0.6, 0.7)};stroke-linejoin:round}
+.ib.piece>:not(g):first-child,.ib.piece>g:first-child>:first-child{stroke:${p.pieceLine};${w(1, 1.2)}}
+.ib.rug [fill]:not([fill=none]){fill-opacity:.2}
+.ib.rug *{stroke:${p.pieceDetail};stroke-opacity:.6;${w(0.6, 0.7)}}
+.ib.rug>:first-child{stroke:${p.pieceLine};stroke-opacity:.45;${w(1, 1.2)}}
+.ib.zone>*{stroke:${p.accent};stroke-dasharray:6 4;${w(1, 1.2)}}`;
 }
-function planDefs() {
+function planDefs(p) {
   return `<pattern id="pPlank" width="120" height="14" patternUnits="userSpaceOnUse"><rect width="120" height="14" class="pb"/><path d="M0 13.5H120M38 0V14M98 0V14" class="pl" stroke-width=".7" fill="none"/></pattern>
 <pattern id="pTile" width="30" height="30" patternUnits="userSpaceOnUse"><rect width="30" height="30" class="tb"/><path d="M0 29.6H30M29.6 0V30" class="tl" stroke-width=".6" fill="none"/></pattern>
 <pattern id="pTile2" width="20" height="20" patternUnits="userSpaceOnUse"><rect width="20" height="20" class="tb2"/><path d="M0 19.6H20M19.6 0V20" class="tl" stroke-width=".5" fill="none"/></pattern>
@@ -5079,9 +5111,9 @@ function planDefs() {
 <pattern id="pGrid" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M10 0V10H0" fill="none" class="gm" stroke-width=".5"/></pattern>
 <pattern id="pGridM" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#pGrid)"/><path d="M100 0V100H0" fill="none" class="gM" stroke-width="1"/></pattern>
 <pattern id="pGridL" width="100" height="100" patternUnits="userSpaceOnUse"><path d="M100 0V100H0" fill="none" class="gM" stroke-width="1.4"/></pattern>
-<pattern id="hatchZone" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="12" height="12" fill="#ffd84a" fill-opacity=".18"/><path d="M0 0V12" stroke="#c98a00" stroke-width="1.4" stroke-opacity=".5"/></pattern>
-<pattern id="hatchClear" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V10" stroke="#3c8dbc" stroke-width="1" stroke-opacity=".35"/></pattern>
-<pattern id="hatchBad" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="10" height="10" fill="#e5484d" fill-opacity=".08"/><path d="M0 0V10" stroke="#e5484d" stroke-width="1.2" stroke-opacity=".55"/></pattern>`;
+<pattern id="hatchZone" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="12" height="12" fill="${p.accent}" fill-opacity=".06"/><path d="M0 0V12" stroke="${p.accent}" stroke-width="1.2" stroke-opacity=".4"/></pattern>
+<pattern id="hatchClear" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="10" height="10" fill="${p.accent}" fill-opacity=".04"/><path d="M0 0V10" stroke="${p.accent}" stroke-width="1" stroke-opacity=".28"/></pattern>
+<pattern id="hatchBad" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="10" height="10" fill="${p.warning}" fill-opacity=".07"/><path d="M0 0V10" stroke="${p.warning}" stroke-width="1.2" stroke-opacity=".5"/></pattern>`;
 }
 
 /* Static floor drawing (areas, joinery, walls, labels) as markup. */
@@ -5131,7 +5163,7 @@ const pinBox = (n, k) => [n.x - 13 * k, n.y - 34 * k, n.x + 13 * k, n.y + k];
  * Returns {svg, taken} (taken: see placeRoomLabels). */
 function roomLabels(F, k = 1, halo, pins = []) {
   const hs = halo ? `;paint-order:stroke;stroke:${halo};stroke-width:${3 * k}px;stroke-linejoin:round` : '';
-  const RL = '700 13px Manrope,system-ui,sans-serif', RS = '500 9.5px Manrope,system-ui,sans-serif';
+  const RL = '600 13px Manrope,system-ui,sans-serif', RS = '500 9.5px Manrope,system-ui,sans-serif';
   const { placed, taken } = placeRoomLabels(F, k, pins, l => l.dims
     ? [['rl', l.n, RL, 13, -4], ['rs', dimsText(l.dims), RS, 9.5, 9]]
     : [['rl', l.n, RL, 13, 4]]);
@@ -5143,7 +5175,8 @@ function roomLabels(F, k = 1, halo, pins = []) {
 
 function itemMarkup(it, o = {}) {
   const D = def(it.ref);
-  const body = iconMarkup(D.shape, it.w, it.d, D.color, D.extra);
+  const kind = D.shape === 'zone' ? 'zone' : isRug(it) ? 'rug' : 'piece';
+  const body = `<g class="ib ${kind}">${iconMarkup(D.shape, it.w, it.d, D.color, D.extra)}</g>`;
   return `<g class="item${esc(o.cls || '')}" data-id="${esc(it.id)}" transform="translate(${Number(round1(it.x))} ${Number(round1(it.y))}) rotate(${Number(round1(it.rot))})">` +
     `<rect class="hit" x="${-Number(it.w) / 2}" y="${-Number(it.d) / 2}" width="${Number(it.w)}" height="${Number(it.d)}" fill="transparent"/>${body}` +
     (o.cls && o.cls.includes('bad') ? `<rect class="badframe" x="${-Number(it.w) / 2 - 1}" y="${-Number(it.d) / 2 - 1}" width="${Number(it.w) + 2}" height="${Number(it.d) + 2}" fill="none" vector-effect="non-scaling-stroke"/>` : '') + '</g>';
@@ -5250,8 +5283,9 @@ function renderBase() {
   const key = [S.view.floor, dark, S.view.grid, coarse, S.view.underlay, S.view.underlayOpacity].join('|');
   if (key === baseKey) return;
   baseKey = key;
-  $('planStyle').textContent = planCss(dark ? PAL.dark : PAL.light);
-  $('planDefs').innerHTML = planDefs();
+  const P = dark ? PAL.dark : PAL.light;
+  $('planStyle').textContent = planCss(P, true);
+  $('planDefs').innerHTML = planDefs(P);
   $('lyBase').innerHTML = floorMarkup(F, { grid: S.view.grid, coarse, underlay: S.view.underlay, underlayOpacity: S.view.underlayOpacity, labels: false });
 }
 
@@ -5270,7 +5304,7 @@ function renderClearances() {
   for (const it of floorItems()) {
     const c = clearanceCheck(it); if (!c) continue;
     const show = S.sel.has(it.id) || !c.ok; if (!show) continue;
-    s += `<g transform="translate(${Number(it.x)} ${Number(it.y)}) rotate(${Number(it.rot)})"><rect x="${-Number(it.w) / 2}" y="${Number(it.d) / 2}" width="${Number(it.w)}" height="${Number(c.need)}" fill="url(#${c.ok ? 'hatchClear' : 'hatchBad'})" stroke="${c.ok ? '#3c8dbc' : '#e5484d'}" stroke-dasharray="4 3" stroke-width="1" vector-effect="non-scaling-stroke"/></g>`;
+    s += `<g transform="translate(${Number(it.x)} ${Number(it.y)}) rotate(${Number(it.rot)})"><rect x="${-Number(it.w) / 2}" y="${Number(it.d) / 2}" width="${Number(it.w)}" height="${Number(c.need)}" class="clr${c.ok ? '' : ' bad'}" vector-effect="non-scaling-stroke"/></g>`;
   }
   $('lyClear').innerHTML = s;
 }
@@ -5319,7 +5353,7 @@ function renderDynamic() {
   const pins = layout().notes.filter(n => n.f === S.view.floor).map(n => pinBox(n, k));
   // room labels (screen-size text); they always show and their boxes block item labels
   let lab = '';
-  const RL = '700 12px Manrope,system-ui,sans-serif', RS = '500 10.5px Manrope,system-ui,sans-serif', IL = '700 10.5px Manrope,system-ui,sans-serif';
+  const RL = '600 12px Manrope,system-ui,sans-serif', RS = '500 10.5px Manrope,system-ui,sans-serif', IL = '700 10.5px Manrope,system-ui,sans-serif';
   const big = cam.s > 0.25;
   const { placed, taken } = placeRoomLabels(F, k, pins, l => l.dims && big
     ? [['rl', l.n, RL, 12, -3], ['rs', dimsText(l.dims), RS, 10.5, 12]]
@@ -5343,8 +5377,7 @@ function renderDynamic() {
       const box = labelBox(t, IL, Number(it.x), Number(it.y) + 3 * k, k);
       if (!forced && taken.some(b => boxesHit(b, box))) continue;
       taken.push(box);
-      const c = def(it.ref).color, light = luma(c) > 0.55;
-      lab += `<text class="il" data-for="${esc(it.id)}" x="${Number(it.x)}" y="${Number(it.y) + 3 * k}" style="font-size:${10.5 * k}px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)'};stroke-width:${2.4 * k}px">${esc(t)}</text>`;
+      lab += `<text class="il" data-for="${esc(it.id)}" x="${Number(it.x)}" y="${Number(it.y) + 3 * k}" style="font-size:${10.5 * k}px;stroke-width:${2.4 * k}px">${esc(t)}</text>`;
     }
   }
   $('lyLabels').innerHTML = lab;
@@ -5374,6 +5407,9 @@ function renderDynamic() {
 function renderSelectionUI() {
   const k = 1 / cam.s; let s = '';
   const sel = selectedItems();
+  // the piece under the mouse gets a quiet outline (the selection has its own)
+  const hov = hoverId && !S.sel.has(hoverId) && !drag ? floorItems().find(i => i.id === hoverId) : null;
+  if (hov) s += `<g transform="translate(${Number(hov.x)} ${Number(hov.y)}) rotate(${Number(hov.rot)})"><rect class="hoverbox" x="${-Number(hov.w) / 2 - 1.5 * k}" y="${-Number(hov.d) / 2 - 1.5 * k}" width="${Number(hov.w) + 3 * k}" height="${Number(hov.d) + 3 * k}" rx="${2 * k}" vector-effect="non-scaling-stroke"/></g>`;
   for (const it of sel) {
     s += `<g transform="translate(${Number(it.x)} ${Number(it.y)}) rotate(${Number(it.rot)})"><rect class="selbox" x="${-Number(it.w) / 2 - 2 * k}" y="${-Number(it.d) / 2 - 2 * k}" width="${Number(it.w) + 4 * k}" height="${Number(it.d) + 4 * k}" vector-effect="non-scaling-stroke"/>`;
     if (sel.length === 1 && !it.locked) {
@@ -6321,20 +6357,20 @@ function floorSVG(f, o = {}) {
   const items = layout().items.filter(i => i.f === f).sort((a, b) => (isRug(b) - isRug(a)) || (a.h - b.h));
   const P = PAL.light;
   let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} ${y0} ${w} ${h}" width="${Math.round(w * (o.scale || 1))}" height="${Math.round(h * (o.scale || 1))}" font-family="Manrope, Helvetica, Arial, sans-serif">`;
-  s += `<style>${planCss(P)}</style><defs>${planDefs()}</defs>`;
+  s += `<style>${planCss(P)}</style><defs>${planDefs(P)}</defs>`;
   s += floorMarkup(F, { grid: false });
   s += `<g class="items">${items.map(it => itemMarkup(it)).join('')}</g>`;
   // as on screen: room labels move off the note pins (drawn unscaled), and item labels, largest
   // piece first, show only where they clear the pins, the room labels and each other
   const notes = o.notes === false ? [] : layout().notes.filter(n => n.f === f);
-  const rooms = roomLabels(F, 1.7, P.paper, notes.map(n => pinBox(n, 1)));
+  const rooms = roomLabels(F, 1.7, P.room, notes.map(n => pinBox(n, 1)));
   const taken = rooms.taken, IL = '700 10px Manrope,system-ui,sans-serif';
   for (const it of items.filter(it => !isRug(it) && Math.min(it.w, it.d) >= 30).sort((a, b) => b.w * b.d - a.w * a.d)) {
-    const c = def(it.ref).color, light = luma(c) > 0.55, name = itemName(it), max = Math.max(it.w, it.d) / 6.5;
+    const name = itemName(it), max = Math.max(it.w, it.d) / 6.5;
     const t = name.length > max ? name.slice(0, max) + '…' : name, box = labelBox(t, IL, Number(it.x), Number(it.y) + 3, 1);
     if (taken.some(b => boxesHit(b, box))) continue;
     taken.push(box);
-    s += `<text class="il" x="${Number(it.x)}" y="${Number(it.y) + 3}" style="font-size:10px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.8)' : 'rgba(0,0,0,.5)'};stroke-width:2.2px">${esc(t)}</text>`;
+    s += `<text class="il" x="${Number(it.x)}" y="${Number(it.y) + 3}" style="font-size:10px;stroke-width:2.2px">${esc(t)}</text>`;
   }
   s += `<g class="roomlabels">${rooms.svg}</g>`;
   notes.forEach((n, i) => {
@@ -6343,15 +6379,15 @@ function floorSVG(f, o = {}) {
   });
   for (const m of layout().measures.filter(m => m.f === f)) {
     const len = Math.hypot(m.x2 - m.x1, m.y2 - m.y1), mx = (m.x1 + m.x2) / 2, my = (m.y1 + m.y2) / 2;
-    s += `<line x1="${Number(m.x1)}" y1="${Number(m.y1)}" x2="${Number(m.x2)}" y2="${Number(m.y2)}" stroke="#101418" stroke-width="1.5"/><rect x="${mx - 26}" y="${my - 9}" width="52" height="18" rx="4" fill="#ffd84a"/><text x="${mx}" y="${my + 4}" text-anchor="middle" style="font:800 11px Manrope,Helvetica,sans-serif" fill="#101418">${(len / 100).toFixed(2)} m</text>`;
+    s += `<line x1="${Number(m.x1)}" y1="${Number(m.y1)}" x2="${Number(m.x2)}" y2="${Number(m.y2)}" stroke="${P.label}" stroke-width="1.5"/><rect x="${mx - 26}" y="${my - 9}" width="52" height="18" rx="4" fill="${P.label}"/><text x="${mx}" y="${my + 4}" text-anchor="middle" style="font:800 11px Manrope,Helvetica,sans-serif" fill="${P.room}">${(len / 100).toFixed(2)} m</text>`;
   }
   if (foot) {
     const ty = b[1] + b[3] + pad + 20, fx = x0 + 20, fs = 'font:500 13px Manrope,Helvetica,sans-serif';
-    s += `<line x1="${fx}" x2="${x0 + w - 20}" y1="${ty}" y2="${ty}" stroke="#101418" stroke-width="2"/>`;
-    s += `<text x="${fx}" y="${ty + 32}" style="font:800 22px Manrope,Helvetica,sans-serif" fill="#101418">${esc(S.project.name)} · ${esc(F.name)} floor</text>`;
-    s += `<text class="footnote" x="${fx}" y="${ty + 54}" style="${fs}" fill="#5d6670">${esc(layout().name)} · ${items.length} pieces · ${today()}</text>`;
-    s += `<text class="footnote" x="${fx}" y="${ty + 72}" style="${fs}" fill="#5d6670">${esc(FOOTNOTE)}</text>`;
-    s += `<g class="scalebar" transform="translate(${fx} ${ty + 92})"><rect width="100" height="8" fill="#101418"/><rect x="100" width="100" height="8" fill="#fff" stroke="#101418"/><text y="26" style="font:600 11px Manrope,Helvetica,sans-serif">0</text><text x="100" y="26" text-anchor="middle" style="font:600 11px Manrope,Helvetica,sans-serif">1 m</text><text x="200" y="26" text-anchor="end" style="font:600 11px Manrope,Helvetica,sans-serif">2 m</text></g>`;
+    s += `<line x1="${fx}" x2="${x0 + w - 20}" y1="${ty}" y2="${ty}" stroke="${P.label}" stroke-width="2"/>`;
+    s += `<text x="${fx}" y="${ty + 32}" style="font:800 22px Manrope,Helvetica,sans-serif" fill="${P.label}">${esc(S.project.name)} · ${esc(F.name)} floor</text>`;
+    s += `<text class="footnote" x="${fx}" y="${ty + 54}" style="${fs}" fill="${P.sub}">${esc(layout().name)} · ${items.length} pieces · ${today()}</text>`;
+    s += `<text class="footnote" x="${fx}" y="${ty + 72}" style="${fs}" fill="${P.sub}">${esc(FOOTNOTE)}</text>`;
+    s += `<g class="scalebar" transform="translate(${fx} ${ty + 92})"><rect width="100" height="8" fill="${P.label}"/><rect x="100" width="100" height="8" fill="${P.room}" stroke="${P.label}"/><text y="26" style="font:600 11px Manrope,Helvetica,sans-serif">0</text><text x="100" y="26" text-anchor="middle" style="font:600 11px Manrope,Helvetica,sans-serif">1 m</text><text x="200" y="26" text-anchor="end" style="font:600 11px Manrope,Helvetica,sans-serif">2 m</text></g>`;
   }
   return s + '</svg>';
 }
@@ -6380,33 +6416,34 @@ function exportSVG() { saveFile(`${baseName()}-${slug(PLAN[S.view.floor].name)}.
 let lastPdfPages = [];   // per page: {title, rows (piece names), notes (note numbers)}; read by the tests
 async function exportPDF() {
   toast('Building PDF…');
+  const P = PAL.light;
   const PW = 1684, PH = 2384, pages = [], log = [], yMax = PH - 110;
   const head = (g, title, sub) => {
     g.fillStyle = '#fff'; g.fillRect(0, 0, PW, PH);
-    g.fillStyle = '#ffd84a'; g.fillRect(0, 0, PW, 14);
-    g.fillStyle = '#101418'; g.font = '800 46px Manrope, Helvetica, Arial, sans-serif'; g.fillText(title, 90, 120);
-    g.fillStyle = '#5d6670'; g.font = '500 24px Manrope, Helvetica, Arial, sans-serif'; g.fillText(sub, 90, 162);
-    g.fillStyle = '#d4d6d1'; g.fillRect(90, 190, PW - 180, 2);
-    g.fillStyle = '#8a929b'; g.font = '500 18px Manrope, Helvetica, Arial, sans-serif';
+    g.fillStyle = P.accent; g.fillRect(0, 0, PW, 14);
+    g.fillStyle = P.label; g.font = '800 46px Manrope, Helvetica, Arial, sans-serif'; g.fillText(title, 90, 120);
+    g.fillStyle = P.sub; g.font = '500 24px Manrope, Helvetica, Arial, sans-serif'; g.fillText(sub, 90, 162);
+    g.fillStyle = P.line; g.fillRect(90, 190, PW - 180, 2);
+    g.fillStyle = P.detail; g.font = '500 18px Manrope, Helvetica, Arial, sans-serif';
     g.fillText(`${S.project.name} · ${layout().name} · ${today()} · ${FOOTNOTE}; check critical sizes on site.`, 90, PH - 60);
   };
   /* Draws as much of the queue (pieces, then notes) as fits between y and yMax; whatever is left stays queued. */
   const schedule = (g, q, x, y, colW, entry, first) => {
-    if (first) { g.fillStyle = '#101418'; g.font = '800 26px Manrope, Helvetica, sans-serif'; g.fillText('Schedule', x, y); y += 40; }
+    if (first) { g.fillStyle = P.label; g.font = '800 26px Manrope, Helvetica, sans-serif'; g.fillText('Schedule', x, y); y += 40; }
     let noteHead = false;
     while (q.length) {
       const e = q[0];
       if (e.it) {
         if (y + 58 > yMax) break;
         const it = e.it, iss = fitIssues(it);
-        g.fillStyle = def(it.ref).color; g.fillRect(x, y - 15, 16, 16); g.strokeStyle = '#101418'; g.lineWidth = 1; g.strokeRect(x, y - 15, 16, 16);
-        g.fillStyle = '#101418'; g.font = '700 19px Manrope, Helvetica, sans-serif'; g.fillText(fitText(g, itemName(it), colW - 30), x + 28, y);
-        g.fillStyle = iss.length ? '#c8402f' : '#5d6670'; g.font = '500 16px Manrope, Helvetica, sans-serif';
+        g.fillStyle = def(it.ref).color; g.fillRect(x, y - 15, 16, 16); g.strokeStyle = P.label; g.lineWidth = 1; g.strokeRect(x, y - 15, 16, 16);
+        g.fillStyle = P.label; g.font = '700 19px Manrope, Helvetica, sans-serif'; g.fillText(fitText(g, itemName(it), colW - 30), x + 28, y);
+        g.fillStyle = iss.length ? P.warning : P.sub; g.font = '500 16px Manrope, Helvetica, sans-serif';
         g.fillText(fitText(g, `${it.w} × ${it.d} cm${iss.length ? ' · ' + iss[0].t : ''}`, colW - 30), x + 28, y + 24);
         entry.rows.push(itemName(it)); y += 58; q.shift();
       } else {
-        if (!noteHead) { if (y + 20 + 36 + 24 > yMax) break; noteHead = true; y += 20; g.fillStyle = '#101418'; g.font = '800 26px Manrope, Helvetica, sans-serif'; g.fillText('Notes', x, y); y += 36; }
-        g.font = '500 17px Manrope, Helvetica, sans-serif'; g.fillStyle = '#2c333a';
+        if (!noteHead) { if (y + 20 + 36 + 24 > yMax) break; noteHead = true; y += 20; g.fillStyle = P.label; g.font = '800 26px Manrope, Helvetica, sans-serif'; g.fillText('Notes', x, y); y += 36; }
+        g.font = '500 17px Manrope, Helvetica, sans-serif'; g.fillStyle = P.label;
         if (!e.lines) e.lines = wrapText(g, `${e.i}. ${e.n.text || ''}`, colW);
         if (y + 24 > yMax) break;
         while (e.lines.length && y + 24 <= yMax) { g.fillText(e.lines.shift(), x, y); y += 24; }
@@ -6427,7 +6464,7 @@ async function exportPDF() {
     const dw = +vb[1] * sc, dh = +vb[2] * sc;
     g.drawImage(pc, 90 + (areaW - dw) / 2, 230 + (areaH - dh) / 2, dw, dh);
     // scale bar
-    g.fillStyle = '#101418'; g.fillRect(90, PH - 130, 100 * sc, 8); g.font = '600 18px Manrope, Helvetica, sans-serif'; g.fillText('1 m', 90 + 100 * sc + 10, PH - 120);
+    g.fillStyle = P.label; g.fillRect(90, PH - 130, 100 * sc, 8); g.font = '600 18px Manrope, Helvetica, sans-serif'; g.fillText('1 m', 90 + 100 * sc + 10, PH - 120);
     let entry = { title: name, rows: [], notes: [] };
     schedule(g, q, 90 + areaW + 50, 250, PW - (90 + areaW + 50) - 90, entry, true);
     pages.push(c); log.push(entry);

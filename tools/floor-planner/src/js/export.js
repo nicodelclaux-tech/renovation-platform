@@ -37,20 +37,20 @@ function floorSVG(f, o = {}) {
   const items = layout().items.filter(i => i.f === f).sort((a, b) => (isRug(b) - isRug(a)) || (a.h - b.h));
   const P = PAL.light;
   let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} ${y0} ${w} ${h}" width="${Math.round(w * (o.scale || 1))}" height="${Math.round(h * (o.scale || 1))}" font-family="Manrope, Helvetica, Arial, sans-serif">`;
-  s += `<style>${planCss(P)}</style><defs>${planDefs()}</defs>`;
+  s += `<style>${planCss(P)}</style><defs>${planDefs(P)}</defs>`;
   s += floorMarkup(F, { grid: false });
   s += `<g class="items">${items.map(it => itemMarkup(it)).join('')}</g>`;
   // as on screen: room labels move off the note pins (drawn unscaled), and item labels, largest
   // piece first, show only where they clear the pins, the room labels and each other
   const notes = o.notes === false ? [] : layout().notes.filter(n => n.f === f);
-  const rooms = roomLabels(F, 1.7, P.paper, notes.map(n => pinBox(n, 1)));
+  const rooms = roomLabels(F, 1.7, P.room, notes.map(n => pinBox(n, 1)));
   const taken = rooms.taken, IL = '700 10px Manrope,system-ui,sans-serif';
   for (const it of items.filter(it => !isRug(it) && Math.min(it.w, it.d) >= 30).sort((a, b) => b.w * b.d - a.w * a.d)) {
-    const c = def(it.ref).color, light = luma(c) > 0.55, name = itemName(it), max = Math.max(it.w, it.d) / 6.5;
+    const name = itemName(it), max = Math.max(it.w, it.d) / 6.5;
     const t = name.length > max ? name.slice(0, max) + '…' : name, box = labelBox(t, IL, Number(it.x), Number(it.y) + 3, 1);
     if (taken.some(b => boxesHit(b, box))) continue;
     taken.push(box);
-    s += `<text class="il" x="${Number(it.x)}" y="${Number(it.y) + 3}" style="font-size:10px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.8)' : 'rgba(0,0,0,.5)'};stroke-width:2.2px">${esc(t)}</text>`;
+    s += `<text class="il" x="${Number(it.x)}" y="${Number(it.y) + 3}" style="font-size:10px;stroke-width:2.2px">${esc(t)}</text>`;
   }
   s += `<g class="roomlabels">${rooms.svg}</g>`;
   notes.forEach((n, i) => {
@@ -59,15 +59,15 @@ function floorSVG(f, o = {}) {
   });
   for (const m of layout().measures.filter(m => m.f === f)) {
     const len = Math.hypot(m.x2 - m.x1, m.y2 - m.y1), mx = (m.x1 + m.x2) / 2, my = (m.y1 + m.y2) / 2;
-    s += `<line x1="${Number(m.x1)}" y1="${Number(m.y1)}" x2="${Number(m.x2)}" y2="${Number(m.y2)}" stroke="#101418" stroke-width="1.5"/><rect x="${mx - 26}" y="${my - 9}" width="52" height="18" rx="4" fill="#ffd84a"/><text x="${mx}" y="${my + 4}" text-anchor="middle" style="font:800 11px Manrope,Helvetica,sans-serif" fill="#101418">${(len / 100).toFixed(2)} m</text>`;
+    s += `<line x1="${Number(m.x1)}" y1="${Number(m.y1)}" x2="${Number(m.x2)}" y2="${Number(m.y2)}" stroke="${P.label}" stroke-width="1.5"/><rect x="${mx - 26}" y="${my - 9}" width="52" height="18" rx="4" fill="${P.label}"/><text x="${mx}" y="${my + 4}" text-anchor="middle" style="font:800 11px Manrope,Helvetica,sans-serif" fill="${P.room}">${(len / 100).toFixed(2)} m</text>`;
   }
   if (foot) {
     const ty = b[1] + b[3] + pad + 20, fx = x0 + 20, fs = 'font:500 13px Manrope,Helvetica,sans-serif';
-    s += `<line x1="${fx}" x2="${x0 + w - 20}" y1="${ty}" y2="${ty}" stroke="#101418" stroke-width="2"/>`;
-    s += `<text x="${fx}" y="${ty + 32}" style="font:800 22px Manrope,Helvetica,sans-serif" fill="#101418">${esc(S.project.name)} · ${esc(F.name)} floor</text>`;
-    s += `<text class="footnote" x="${fx}" y="${ty + 54}" style="${fs}" fill="#5d6670">${esc(layout().name)} · ${items.length} pieces · ${today()}</text>`;
-    s += `<text class="footnote" x="${fx}" y="${ty + 72}" style="${fs}" fill="#5d6670">${esc(FOOTNOTE)}</text>`;
-    s += `<g class="scalebar" transform="translate(${fx} ${ty + 92})"><rect width="100" height="8" fill="#101418"/><rect x="100" width="100" height="8" fill="#fff" stroke="#101418"/><text y="26" style="font:600 11px Manrope,Helvetica,sans-serif">0</text><text x="100" y="26" text-anchor="middle" style="font:600 11px Manrope,Helvetica,sans-serif">1 m</text><text x="200" y="26" text-anchor="end" style="font:600 11px Manrope,Helvetica,sans-serif">2 m</text></g>`;
+    s += `<line x1="${fx}" x2="${x0 + w - 20}" y1="${ty}" y2="${ty}" stroke="${P.label}" stroke-width="2"/>`;
+    s += `<text x="${fx}" y="${ty + 32}" style="font:800 22px Manrope,Helvetica,sans-serif" fill="${P.label}">${esc(S.project.name)} · ${esc(F.name)} floor</text>`;
+    s += `<text class="footnote" x="${fx}" y="${ty + 54}" style="${fs}" fill="${P.sub}">${esc(layout().name)} · ${items.length} pieces · ${today()}</text>`;
+    s += `<text class="footnote" x="${fx}" y="${ty + 72}" style="${fs}" fill="${P.sub}">${esc(FOOTNOTE)}</text>`;
+    s += `<g class="scalebar" transform="translate(${fx} ${ty + 92})"><rect width="100" height="8" fill="${P.label}"/><rect x="100" width="100" height="8" fill="${P.room}" stroke="${P.label}"/><text y="26" style="font:600 11px Manrope,Helvetica,sans-serif">0</text><text x="100" y="26" text-anchor="middle" style="font:600 11px Manrope,Helvetica,sans-serif">1 m</text><text x="200" y="26" text-anchor="end" style="font:600 11px Manrope,Helvetica,sans-serif">2 m</text></g>`;
   }
   return s + '</svg>';
 }
@@ -96,33 +96,34 @@ function exportSVG() { saveFile(`${baseName()}-${slug(PLAN[S.view.floor].name)}.
 let lastPdfPages = [];   // per page: {title, rows (piece names), notes (note numbers)}; read by the tests
 async function exportPDF() {
   toast('Building PDF…');
+  const P = PAL.light;
   const PW = 1684, PH = 2384, pages = [], log = [], yMax = PH - 110;
   const head = (g, title, sub) => {
     g.fillStyle = '#fff'; g.fillRect(0, 0, PW, PH);
-    g.fillStyle = '#ffd84a'; g.fillRect(0, 0, PW, 14);
-    g.fillStyle = '#101418'; g.font = '800 46px Manrope, Helvetica, Arial, sans-serif'; g.fillText(title, 90, 120);
-    g.fillStyle = '#5d6670'; g.font = '500 24px Manrope, Helvetica, Arial, sans-serif'; g.fillText(sub, 90, 162);
-    g.fillStyle = '#d4d6d1'; g.fillRect(90, 190, PW - 180, 2);
-    g.fillStyle = '#8a929b'; g.font = '500 18px Manrope, Helvetica, Arial, sans-serif';
+    g.fillStyle = P.accent; g.fillRect(0, 0, PW, 14);
+    g.fillStyle = P.label; g.font = '800 46px Manrope, Helvetica, Arial, sans-serif'; g.fillText(title, 90, 120);
+    g.fillStyle = P.sub; g.font = '500 24px Manrope, Helvetica, Arial, sans-serif'; g.fillText(sub, 90, 162);
+    g.fillStyle = P.line; g.fillRect(90, 190, PW - 180, 2);
+    g.fillStyle = P.detail; g.font = '500 18px Manrope, Helvetica, Arial, sans-serif';
     g.fillText(`${S.project.name} · ${layout().name} · ${today()} · ${FOOTNOTE}; check critical sizes on site.`, 90, PH - 60);
   };
   /* Draws as much of the queue (pieces, then notes) as fits between y and yMax; whatever is left stays queued. */
   const schedule = (g, q, x, y, colW, entry, first) => {
-    if (first) { g.fillStyle = '#101418'; g.font = '800 26px Manrope, Helvetica, sans-serif'; g.fillText('Schedule', x, y); y += 40; }
+    if (first) { g.fillStyle = P.label; g.font = '800 26px Manrope, Helvetica, sans-serif'; g.fillText('Schedule', x, y); y += 40; }
     let noteHead = false;
     while (q.length) {
       const e = q[0];
       if (e.it) {
         if (y + 58 > yMax) break;
         const it = e.it, iss = fitIssues(it);
-        g.fillStyle = def(it.ref).color; g.fillRect(x, y - 15, 16, 16); g.strokeStyle = '#101418'; g.lineWidth = 1; g.strokeRect(x, y - 15, 16, 16);
-        g.fillStyle = '#101418'; g.font = '700 19px Manrope, Helvetica, sans-serif'; g.fillText(fitText(g, itemName(it), colW - 30), x + 28, y);
-        g.fillStyle = iss.length ? '#c8402f' : '#5d6670'; g.font = '500 16px Manrope, Helvetica, sans-serif';
+        g.fillStyle = def(it.ref).color; g.fillRect(x, y - 15, 16, 16); g.strokeStyle = P.label; g.lineWidth = 1; g.strokeRect(x, y - 15, 16, 16);
+        g.fillStyle = P.label; g.font = '700 19px Manrope, Helvetica, sans-serif'; g.fillText(fitText(g, itemName(it), colW - 30), x + 28, y);
+        g.fillStyle = iss.length ? P.warning : P.sub; g.font = '500 16px Manrope, Helvetica, sans-serif';
         g.fillText(fitText(g, `${it.w} × ${it.d} cm${iss.length ? ' · ' + iss[0].t : ''}`, colW - 30), x + 28, y + 24);
         entry.rows.push(itemName(it)); y += 58; q.shift();
       } else {
-        if (!noteHead) { if (y + 20 + 36 + 24 > yMax) break; noteHead = true; y += 20; g.fillStyle = '#101418'; g.font = '800 26px Manrope, Helvetica, sans-serif'; g.fillText('Notes', x, y); y += 36; }
-        g.font = '500 17px Manrope, Helvetica, sans-serif'; g.fillStyle = '#2c333a';
+        if (!noteHead) { if (y + 20 + 36 + 24 > yMax) break; noteHead = true; y += 20; g.fillStyle = P.label; g.font = '800 26px Manrope, Helvetica, sans-serif'; g.fillText('Notes', x, y); y += 36; }
+        g.font = '500 17px Manrope, Helvetica, sans-serif'; g.fillStyle = P.label;
         if (!e.lines) e.lines = wrapText(g, `${e.i}. ${e.n.text || ''}`, colW);
         if (y + 24 > yMax) break;
         while (e.lines.length && y + 24 <= yMax) { g.fillText(e.lines.shift(), x, y); y += 24; }
@@ -143,7 +144,7 @@ async function exportPDF() {
     const dw = +vb[1] * sc, dh = +vb[2] * sc;
     g.drawImage(pc, 90 + (areaW - dw) / 2, 230 + (areaH - dh) / 2, dw, dh);
     // scale bar
-    g.fillStyle = '#101418'; g.fillRect(90, PH - 130, 100 * sc, 8); g.font = '600 18px Manrope, Helvetica, sans-serif'; g.fillText('1 m', 90 + 100 * sc + 10, PH - 120);
+    g.fillStyle = P.label; g.fillRect(90, PH - 130, 100 * sc, 8); g.font = '600 18px Manrope, Helvetica, sans-serif'; g.fillText('1 m', 90 + 100 * sc + 10, PH - 120);
     let entry = { title: name, rows: [], notes: [] };
     schedule(g, q, 90 + areaW + 50, 250, PW - (90 + areaW + 50) - 90, entry, true);
     pages.push(c); log.push(entry);
