@@ -5,9 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>19 Stratford Road · Furniture planner</title>
 <meta name="claude:search" content="An interactive furniture planner for a five-storey terraced house, with redrawn floor plans for each level. You drag sofas, beds, rugs and tables from an object library onto the plan, check fit, clearances and distances to walls, and walk through the rooms in 3D. It looks like a calm, warm architectural tool in paper and ink tones with a terracotta accent, and exports PNG, SVG, PDF and 3D models. Similar to a room planner or interior layout app.">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&display=swap" rel="stylesheet">
 <style>
 :root{
   color-scheme:light dark;
@@ -35,7 +32,7 @@
   --ok:light-dark(#2e7048,#6fc08f);--warn:var(--accent);--bad:var(--warning);--info:var(--measure);
   --r:10px;--rs:7px;
   --shadow:0 1px 2px rgba(42,36,32,.06),0 6px 18px rgba(42,36,32,.07);
-  --font:Manrope,system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --font:Manrope,"Helvetica Neue",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;   /* Manrope only if installed: nothing is downloaded */
   --serif:Georgia,"Times New Roman",serif;
   --toph:56px;--stath:30px;
 }
@@ -136,9 +133,9 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .card:hover{border-color:var(--accent)}
 .card:active{cursor:grabbing}
 .card.spent .thumb{opacity:.55}
-.thumb{width:72px;height:56px;display:grid;place-items:center;overflow:hidden;margin-bottom:4px}
+.thumb{width:72px;height:60px;display:grid;place-items:center;overflow:hidden;margin-bottom:4px}
 /* the traced plan icon redrawn as a line drawing: one fill, one hairline */
-.thumb svg{width:60px;height:60px}
+.thumb svg{width:56px;height:56px}   /* smaller than the box, so no outline is clipped */
 .thumb svg *{stroke:var(--piece-line);stroke-width:1px;vector-effect:non-scaling-stroke}
 .thumb svg [fill]:not([fill=none]){fill:var(--piece)}
 .cname{font-weight:500;font-size:12px;line-height:1.3;width:100%;display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden;overflow-wrap:anywhere}

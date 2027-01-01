@@ -70,13 +70,15 @@ export async function libraryCardsSitInTwoColumns() {
         const cards = [...document.querySelectorAll('#libList .card')];
         const lefts = new Set(cards.map(c => Math.round(c.getBoundingClientRect().left)));
         const meta = cards.map(c => c.querySelector('.cmeta')).filter(m => m.scrollWidth > m.clientWidth + 0.5 || m.getBoundingClientRect().height > 20);
+        const thumbs = cards.map(c => { const t = c.querySelector('.thumb').getBoundingClientRect(), v = c.querySelector('.thumb svg').getBoundingClientRect(); return { n: c.dataset.ref, in: v.top >= t.top - 0.5 && v.bottom <= t.bottom + 0.5 && v.left >= t.left - 0.5 && v.right <= t.right + 0.5 }; }).filter(x => !x.in).map(x => x.n);
         const names = cards.map(c => c.querySelector('.cname')).filter(n => n.scrollWidth > n.clientWidth + 0.5 || n.scrollHeight > n.clientHeight + 1);
-        return { n: cards.length, cols: lefts.size, meta: meta.map(m => m.textContent), names: names.map(n => n.textContent) };
+        return { n: cards.length, cols: lefts.size, thumbs, meta: meta.map(m => m.textContent), names: names.map(n => n.textContent) };
       });
       assert(r.n > 4, `${width} ${tab}: cards listed`);
       assert.equal(r.cols, 2, `${width} ${tab}: two columns`);
       assert.equal(r.meta.join(), '', `${width} ${tab}: sizes on one line, uncut`);
       assert.equal(r.names.join(), '', `${width} ${tab}: names wrap, uncut`);
+      assert.equal(r.thumbs.join(), '', `${width} ${tab}: thumbnail drawings fit inside their box, unclipped`);
     }
     assert.equal(errors.join('\n'), '', 'page errors');
   }
@@ -110,5 +112,18 @@ export async function onlyUnconfirmedSizesGetADot() {
   await page.click('[data-lib="catalogue"]');
   const generic = await page.evaluate(() => [...document.querySelectorAll('#libList .card')].filter(c => c.querySelector('.srcdot')).length);
   assert.equal(generic, 0, 'catalogue pieces get no dot');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+export async function noNetworkRequestsOnLoad() {
+  const external = [];
+  const { page, errors } = await open({ initScript: () => {} });
+  page.on('request', r => { if (!/^(file|data|blob|about):/.test(r.url())) external.push(r.url()); });
+  await page.reload({ waitUntil: 'networkidle' });
+  await page.click('[data-mode="split"]');
+  await page.waitForTimeout(800);
+  assert.equal(external.join('\n'), '', 'requests to non-file URLs');
+  const links = await page.evaluate(() => [...document.querySelectorAll('link[href], script[src], img[src]')].map(e => e.href || e.src).filter(u => !/^(file|data|blob):/.test(u)));
+  assert.equal(links.join('\n'), '', 'external resources in the markup');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
