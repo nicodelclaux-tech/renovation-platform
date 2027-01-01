@@ -85,6 +85,23 @@ export async function glassRecessed() {
     // and still inside the wall's depth
     assert(-off < o.depth / 2, `window ${o.i}: glass inside the wall`);
   }
+  // on every floor, frames and bars stay within the wall's depth (±depth/2 across the mid-line)
+  const outside = await page.evaluate(() => {
+    const V = planner.v3, c = window.__ctx, part = V.parts.find(p => p.name === 'windows'), bad = [];
+    planner.plan.forEach((F, fi) => {
+      const out = part.build(Object.assign({}, c, { fi, F, cutaway: false, wallH: F.ceil / 100, walking: true }));
+      const ops = V.openings(fi);
+      for (const m of out) {
+        if (m.userData.win !== 'frame' && m.userData.win !== 'bar') continue;
+        const o = ops[m.userData.op], b = new THREE.Box3().setFromObject(m), a = o.along === 'x' ? 'z' : 'x';
+        const lo = b.min[a] - o[a], hi = b.max[a] - o[a];
+        if (lo < -o.depth / 2 - 1e-6 || hi > o.depth / 2 + 1e-6) bad.push(`floor ${fi} gap ${o.i} ${m.userData.win}: ${(lo * 100).toFixed(1)}..${(hi * 100).toFixed(1)} cm, wall ±${(o.depth * 50).toFixed(1)}`);
+      }
+      for (const m of out) m.geometry.dispose();
+    });
+    return [...new Set(bad)];
+  });
+  assert.equal(outside.length, 0, 'frames and bars past the wall faces: ' + outside.join('; '));
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 

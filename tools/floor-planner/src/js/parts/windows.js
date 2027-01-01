@@ -32,10 +32,12 @@ function win_side(fi, o) {
 }
 /* The glass setback from the wall mid-line toward the outside: 1 cm short of the outer face, 3.5–6 cm. */
 const win_setback = o => Math.min(0.06, Math.max(0.035, o.depth / 2 - 0.01));
+/* The window head: the 2.1 m lintel, or the ceiling where that is lower. */
+const win_head = F => Math.min(WIN_HEAD, F.ceil / 100);
 
 function windowInfo(fi) {
   if (WIN_INFO.has(fi)) return WIN_INFO.get(fi);
-  const head = Math.min(WIN_HEAD, PLAN[fi].ceil / 100);
+  const head = win_head(PLAN[fi]);
   const out = openings(fi).filter(o => o.kind === 'window').map(o => {
     const s = win_side(fi, o), normal = o.along === 'z' ? [s, 0] : [0, s], back = win_setback(o);
     return { x: o.x - normal[0] * back, z: o.z - normal[1] * back, y0: WIN_SILL + WIN_FRAME, y1: head - WIN_FRAME, width: o.width - 2 * WIN_FRAME, normal };
@@ -48,7 +50,7 @@ BUILDING_PARTS.push({ name: 'windows', build(ctx) {
   const { fi, F, cutaway, wallMats, mat } = ctx;
   const frameMat = mat('#f8f6f1', { roughness: 0.6, name: 'win-frame' });
   const glassMat = mat('#a9cbe0', { transparent: true, opacity: 0.32, roughness: 0.05, metalness: 0.1 });
-  const top = cutaway ? 1.1 : Math.min(WIN_HEAD, F.ceil / 100);
+  const top = cutaway ? 1.1 : win_head(F);
   const out = [];
   const info = windowInfo(fi);   // in the order of the floor's window openings
   openings(fi).filter(o => o.kind === 'window').forEach((o, k) => {
@@ -64,19 +66,19 @@ BUILDING_PARTS.push({ name: 'windows', build(ctx) {
       mesh.userData.win = role; mesh.userData.op = o.i;
       out.push(mesh);
     };
-    const hw = o.width / 2, head = Math.min(WIN_HEAD, F.ceil / 100), f = WIN_FRAME;
-    // the frame: 5 cm deep, from 1.5 cm outside the glass to 3.5 cm inside it
-    const fOut = -back - 0.015, fIn = -back + 0.035;
+    const hw = o.width / 2, head = win_head(F), f = WIN_FRAME;
+    // the frame: from 1.5 cm outside the glass (never past the outer wall face) to 3.5 cm inside it
+    const fOut = Math.max(-back - 0.015, -o.depth / 2), fIn = -back + 0.035;
     box('frame', frameMat, -hw, -hw + f, WIN_SILL, head, fOut, fIn);
     box('frame', frameMat, hw - f, hw, WIN_SILL, head, fOut, fIn);
     box('frame', frameMat, -hw + f, hw - f, WIN_SILL, WIN_SILL + f, fOut, fIn);
     box('frame', frameMat, -hw + f, hw - f, head - f, head, fOut, fIn);
     // glazing bars on the glass: a meeting rail halfway up and evenly spaced uprights
-    const gw = o.width - 2 * f, g0 = WIN_SILL + f, g1 = head - f, b = WIN_BAR / 2, bo = -back - 0.012, bi = -back + 0.018;
+    const gw = o.width - 2 * f, g0 = WIN_SILL + f, g1 = head - f, b = WIN_BAR / 2, bo = Math.max(-back - 0.012, -o.depth / 2), bi = -back + 0.018;
     const midY = (g0 + g1) / 2;
     box('bar', frameMat, -hw + f, hw - f, midY - b, midY + b, bo, bi);
     const panes = Math.max(2, Math.round(gw / 0.4));
-    for (let k = 1; k < panes; k++) { const u = -hw + f + gw * k / panes; box('bar', frameMat, u - b, u + b, g0, g1, bo, bi); }
+    for (let p = 1; p < panes; p++) { const u = -hw + f + gw * p / panes; box('bar', frameMat, u - b, u + b, g0, g1, bo, bi); }
     // the glass, 1 cm thick at the setback (none in the cutaway)
     if (!cutaway) box('glass', glassMat, -hw + f, hw - f, g0, g1, -back - 0.005, -back + 0.005, false);
     // the window board: from the frame's inner face to 4 cm past the room face, 4 cm wider each side
