@@ -4,8 +4,10 @@
    * from the wall face out to 12 cm, so 10.5 cm of it shows in front of the board. */
   const H = 0.12, DEPTH = 1.5, BAND = 12;
 
-  /* The runs of wall face that border an indoor room, per floor (the plan never changes), broken at
-   * the openings: { from, to: { p: plan cm on the face, m: offset per cm of depth (mitred) }, n: unit normal out }. */
+  /* The runs of skirting per floor (the plan never changes): along the wall faces and window sills that
+   * border an indoor room, broken at the door openings (every gap that is not a window).
+   * { from, to: { p: plan cm on the face, m: offset per cm out from it (mitred), d: board depth, cm },
+   *   n: unit normal out, cuts: the gaps the edge band is cut to }. */
   const CACHE = new Map();
   function runs(fi) {
     if (CACHE.has(fi)) return CACHE.get(fi);
@@ -25,6 +27,18 @@
       }
       return false;
     };
+    /* The parts of a face from a along unit d that border a room: sampled every 5 cm, kept 6 cm off
+     * the ends (a perpendicular wall is there). */
+    const roomSpans = (a, d, n, len) => {
+      const count = Math.max(1, Math.ceil(len / 5)), pad = Math.min(6, len / 2), spans = [];
+      for (let k = 0; k < count; k++) {
+        const t = clamp((k + 0.5) * len / count, pad, len - pad);
+        if (!indoor(a[0] + d[0] * t, a[1] + d[1] * t, n)) continue;
+        const s = spans[spans.length - 1], from = k * len / count, to = (k + 1) * len / count;
+        if (s && from - s[1] < 1e-6) s[1] = to; else spans.push([from, to]);
+      }
+      return spans;
+    };
     for (const group of F.walls) group.forEach((ring, ri) => {
       const pts = [];
       for (let i = 0; i < ring.length; i += 2) {
@@ -38,15 +52,7 @@
       const edges = pts.map((a, i) => {
         const b = pts[(i + 1) % N], len = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
         const d = [(b[0] - a[0]) / len, (b[1] - a[1]) / len], n = [d[1] * side, -d[0] * side];
-        // sampled every 5 cm, kept 6 cm off the corners (a perpendicular wall is there)
-        const count = Math.max(1, Math.ceil(len / 5)), pad = Math.min(6, len / 2), spans = [];
-        for (let k = 0; k < count; k++) {
-          const t = clamp((k + 0.5) * len / count, pad, len - pad);
-          if (!indoor(a[0] + d[0] * t, a[1] + d[1] * t, n)) continue;
-          const s = spans[spans.length - 1], from = k * len / count, to = (k + 1) * len / count;
-          if (s && from - s[1] < 1e-6) s[1] = to; else spans.push([from, to]);
-        }
-        return { a, b, d, n, len, spans };
+        return { a, b, d, n, len, spans: roomSpans(a, d, n, len) };
       });
       // a short jog in a face follows its neighbours: its own samples fall inside the wall
       edges.forEach((e, i) => {
@@ -54,28 +60,63 @@
         if (e.len < 12 && p.spans.some(s => s[1] > p.len - 1e-6) && q.spans.some(s => s[0] < 1e-6)) e.spans = [[0, e.len]];
       });
       const mitre = (n, m) => { const c = 1 + n[0] * m[0] + n[1] * m[1]; return c < 0.3 ? n : [(n[0] + m[0]) / c, (n[1] + m[1]) / c]; };
+      for (const e of edges) e.cut = e.spans.flatMap(s => outsideOpenings(F.gaps, e, s));
       edges.forEach((e, i) => {
-        const ma = mitre(e.n, edges[(i + N - 1) % N].n), mb = mitre(e.n, edges[(i + 1) % N].n);
-        // an end mitres round its corner, unless that would reach into an opening
+        const prev = edges[(i + N - 1) % N], next = edges[(i + 1) % N];
+        // an end mitres round its corner only where the next face carries skirting up to that corner,
+        // and not into an opening; otherwise it is square
+        const ma = prev.cut.some(s => s[1] > prev.len - 0.5) ? mitre(e.n, prev.n) : e.n;
+        const mb = next.cut.some(s => s[0] < 0.5) ? mitre(e.n, next.n) : e.n;
         const end = (t, m, whole) => {
           const p = [e.a[0] + e.d[0] * t, e.a[1] + e.d[1] * t];
-          return { p, m: whole && !inGap(F, p[0] + m[0] * DEPTH, p[1] + m[1] * DEPTH) ? m : e.n };
+          return { p, m: whole && !inGap(F, p[0] + m[0] * DEPTH, p[1] + m[1] * DEPTH) ? m : e.n, d: DEPTH };
         };
-        for (const s of e.spans) for (const [t0, t1] of outsideOpenings(F, e, s)) {
-          out.push({ from: end(t0, ma, t0 < 1e-6), to: end(t1, mb, t1 > e.len - 1e-6), n: e.n });
-        }
+        for (const [t0, t1] of e.cut) out.push({ from: end(t0, ma, t0 < 0.5), to: end(t1, mb, t1 > e.len - 0.5), n: e.n, cuts: F.gaps });
       });
     });
+    out.push(...sillRuns(F, out, roomSpans));
     CACHE.set(fi, out);
+    return out;
+  }
+  /* Under a window the wall is the sill box floorGroup builds from the gap rectangle, which no wall
+   * ring crosses: its long sides that face a room get skirting too, cut at doors only. Where a wall
+   * run ends beside the sill (traced a few cm apart), the sill run starts there, with its front in
+   * line with that wall's board, but at least 5 mm proud of the sill. */
+  function sillRuns(F, walls, roomSpans) {
+    const out = [], doors = F.gaps.filter(g => !g[4]);
+    const ends = walls.flatMap(r => [{ p: r.from.p, n: r.n }, { p: r.to.p, n: r.n }]);
+    for (const [gx, gy, gw, gh, win] of F.gaps) {
+      if (!win) continue;
+      const k = gw >= gh ? 0 : 1, c = 1 - k, lo = [gx, gy], size = [gw, gh];
+      for (const sign of [-1, 1]) {
+        const a = [0, 0], d = [0, 0], n = [0, 0], len = size[k];
+        a[k] = lo[k]; a[c] = lo[c] + (sign > 0 ? size[c] : 0); d[k] = 1; n[c] = sign;
+        const e = { a, d, n, len };
+        for (const span of roomSpans(a, d, n, len)) for (const [t0, t1] of outsideOpenings(doors, e, span)) {
+          const end = (t, atSillEnd) => {
+            const p = [a[0] + d[0] * t, a[1] + d[1] * t];
+            let near = null, best = Infinity;
+            if (atSillEnd) for (const w of ends) {
+              const along = Math.abs(w.p[k] - p[k]), across = Math.abs(w.p[c] - p[c]);
+              if (w.n[c] * sign > 0.9 && along <= 12 && across <= 8 && along + across < best) { near = w; best = along + across; }
+            }
+            if (!near) return { p, m: n, d: DEPTH };
+            p[k] = near.p[k];
+            return { p, m: n, d: Math.max(0.5, (near.p[c] - a[c]) * sign + DEPTH) };
+          };
+          out.push({ from: end(t0, t0 < 0.5), to: end(t1, t1 > len - 0.5), n, cuts: doors });
+        }
+      }
+    }
     return out;
   }
   const inGap = (F, x, y) => F.gaps.some(([gx, gy, gw, gh]) => x > gx && x < gx + gw && y > gy && y < gy + gh);
   /* The parts of span [t0, t1] of edge e whose skirting, DEPTH out from the face, stays out of every
-   * opening. Across a gap's wall it is grown by 8 cm: wall faces and gap rectangles are traced a few
+   * one of the gaps. Across a gap's wall it is grown by 8 cm: wall faces and gap rectangles are traced a few
    * cm apart. */
-  function outsideOpenings(F, e, span) {
+  function outsideOpenings(gaps, e, span) {
     let spans = [span];
-    for (const [gx, gy, gw, gh] of F.gaps) {
+    for (const [gx, gy, gw, gh] of gaps) {
       const alongX = gw >= gh, mx = alongX ? 0.05 : 8, my = alongX ? 8 : 0.05;
       let lo = 0, hi = e.len;
       for (const [k, min, max] of [[0, gx - mx, gx + gw + mx], [1, gy - my, gy + gh + my]]) {
@@ -147,17 +188,17 @@
     const board = [], band = [];
     for (const { from, to, n } of found) {
       const len = Math.hypot(to.p[0] - from.p[0], to.p[1] - from.p[1]), d = [(to.p[0] - from.p[0]) / len, 0, (to.p[1] - from.p[1]) / len];
-      const front = [at(from, DEPTH, 0), at(to, DEPTH, 0), at(to, DEPTH, H), at(from, DEPTH, H)];
+      const front = [at(from, from.d, 0), at(to, to.d, 0), at(to, to.d, H), at(from, from.d, H)];
       board.push({ v: front, normal: [n[0], 0, n[1]] });
       board.push({ v: [at(from, 0, H), at(to, 0, H), front[2], front[3]], normal: [0, 1, 0] });
       board.push({ v: [at(from, 0, 0), front[0], front[3], at(from, 0, H)], normal: [-d[0], 0, -d[2]] });
       board.push({ v: [at(to, 0, 0), front[1], front[2], at(to, 0, H)], normal: d });
     }
     // just above the floor finishes (1 mm), below rugs; cut to the openings, which it can reach into
-    for (const { from, to } of found) {
+    for (const { from, to, cuts } of found) {
       const q = [at(from, 0, 0.004, 0, 0), at(to, 0, 0.004, 1, 0), at(to, BAND, 0.004, 1, 1), at(from, BAND, 0.004, 0, 1)];
       let polys = [[q[0], q[1], q[2]], [q[0], q[2], q[3]]];
-      for (const [gx, gy, gw, gh] of ctx.F.gaps) polys = polys.flatMap(p => minusRect(p, (o[0] + gx) / 100, (o[1] + gy) / 100, (o[0] + gx + gw) / 100, (o[1] + gy + gh) / 100));
+      for (const [gx, gy, gw, gh] of cuts) polys = polys.flatMap(p => minusRect(p, (o[0] + gx) / 100, (o[1] + gy) / 100, (o[0] + gx + gw) / 100, (o[1] + gy + gh) / 100));
       for (const p of polys) for (let i = 2; i < p.length; i++) band.push({ v: [p[0], p[i - 1], p[i]], normal: [0, 1, 0] });
     }
     // trim, shadowed like the walls, so it merges into their mesh

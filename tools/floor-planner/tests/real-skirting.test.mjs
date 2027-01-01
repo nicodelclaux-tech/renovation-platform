@@ -1,6 +1,6 @@
 // Lane 4, skirting and wall edges (3D realism plan, Task 4): a 12 cm × 1.5 cm trim board along the
-// wall faces that border indoor rooms, broken at every opening, and a soft dark edge band on the
-// floor where wall meets floor (not exported).
+// wall faces and window sills that border indoor rooms, broken at door openings, and a soft dark edge
+// band on the floor where wall meets floor (not exported).
 import { open, assert } from './helpers.mjs';
 
 const settle = (page, ms = 400) => page.waitForTimeout(ms);
@@ -87,7 +87,8 @@ const partMeshes = (page, flags = {}) => page.evaluate(flags => planner.plan.map
   return { gaps: F.gaps, meshes: out };
 }), flags);
 
-// 2. No skirting (and no edge band) inside any opening's clear rectangle, on any floor.
+// 2. No skirting (and no edge band) inside any door opening's clear rectangle, on any floor (windows
+//    keep theirs: there is wall under them).
 export async function skirtingBreaksAtOpenings() {
   const { page, errors } = await show(false);
   const floors = await partMeshes(page);
@@ -110,7 +111,7 @@ export async function skirtingBreaksAtOpenings() {
       // sample the triangle: corners, edge points and inside
       for (let i = 0; i <= 12; i++) for (let j = 0; j <= 12 - i; j++) {
         const x = (t[0][0] * i + t[1][0] * j + t[2][0] * (12 - i - j)) / 12, z = (t[0][2] * i + t[1][2] * j + t[2][2] * (12 - i - j)) / 12;
-        const g = gaps.find(([gx, gy, gw, gh]) => x > gx + 0.01 && x < gx + gw - 0.01 && z > gy + 0.01 && z < gy + gh - 0.01);
+        const g = gaps.find(([gx, gy, gw, gh, win]) => !win && x > gx + 0.01 && x < gx + gw - 0.01 && z > gy + 0.01 && z < gy + gh - 0.01);
         assert(!g, `floor ${fi}: ${m.name} at ${x.toFixed(1)},${z.toFixed(1)} is inside the opening ${JSON.stringify(g)}`);
       }
     }
@@ -190,5 +191,87 @@ export async function skirtingDoesNotLeak() {
   const a = await memory();
   for (let i = 0; i < 4; i++) await toggle();
   assert.equal(JSON.stringify(await memory()), JSON.stringify(a), 'geometries and textures unchanged after repeated rebuilds');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 6. Under a window the board runs on: a level ray at 6 cm from inside the room toward the window
+//    stops at a board standing in front of the sill.
+export async function skirtingUnderWindows() {
+  const { page, errors } = await show(true);
+  const seen = await page.evaluate(f => {
+    const V = planner.v3, F = planner.plan[f], o = F.origin, out = [];
+    V.building.updateMatrixWorld(true);
+      for (const [gx, gy, gw, gh, win] of F.gaps) {
+        if (!win) continue;
+        const alongX = gw >= gh;
+        for (const sign of [-1, 1]) {
+          const face = alongX ? gy + (sign > 0 ? gh : 0) : gx + (sign > 0 ? gw : 0);
+          const mid = alongX ? gx + gw / 2 : gy + gh / 2;
+          const x = alongX ? mid : face + sign * 30, z = alongX ? face + sign * 30 : mid;
+          // from inside a room only
+          if (!F.areas.some(a => a.k !== 'outdoor' && inPoly(x, z, a.p))) continue;
+          const cast = y => {
+            const dir = new THREE.Vector3(alongX ? 0 : -sign, 0, alongX ? -sign : 0);
+            const h = new THREE.Raycaster(new THREE.Vector3((o[0] + x) / 100, V.floorElev(f) + y, (o[1] + z) / 100), dir).intersectObject(V.building, true)[0];
+            return h && h.distance * 100;
+          };
+          out.push({ gap: [gx, gy, gw, gh], low: cast(0.06), high: cast(0.2) });
+        }
+      }
+    return out;
+    function inPoly(x, y, p) {
+      let c = false;
+      for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > y) !== (p[j + 1] > y) && x < (p[j] - p[i]) * (y - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) c = !c;
+      return c;
+    }
+  }, GF);
+  // where the sill itself is in reach (no joinery in front of it), the board is 0.5 to 3.5 cm proud
+  const sills = seen.filter(s => Math.abs(s.high - 30) < 0.2);
+  assert(sills.length > 0, 'a window sill seen from a room: ' + JSON.stringify(seen));
+  assert(sills.every(s => s.high - s.low > 0.4 && s.high - s.low < 3.6), 'board below every window: ' + JSON.stringify(sills));
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 7. Nothing sticks out past a corner into the open: no board or band geometry lies more than 2 cm
+//    into an outdoor area or out of the house. (Room polygons leave slivers uncovered, so "outside" is
+//    the outdoor areas plus what a flood from the plan's edge reaches, stopped by walls, openings,
+//    rooms and joinery.)
+export async function skirtingStaysInRooms() {
+  const { page, errors } = await show(false);
+  const floors = await partMeshes(page);
+  const bad = await page.evaluate(floors => floors.map(({ meshes }, fi) => {
+    const F = planner.plan[fi], pts = [];
+    for (const m of meshes) for (const t of m.tris) for (const v of t) pts.push([v[0], v[2], m.name]);
+    // 1 px = 1 cm, with a margin all round
+    const M = 100, W = Math.ceil(F.w + 2 * M), H = Math.ceil(F.h + 2 * M);
+    const c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d', { willReadFrequently: true }); g.translate(M, M); g.fillStyle = '#000';
+    // barriers are grown by 3 cm, closing the slivers left between traced walls and rooms
+    g.strokeStyle = '#000'; g.lineWidth = 6; g.lineJoin = 'round';
+    const path = (rings, grow) => { g.beginPath(); for (const r of rings) { for (let i = 0; i < r.length; i += 2) g[i ? 'lineTo' : 'moveTo'](r[i], r[i + 1]); g.closePath(); } g.fill('evenodd'); if (grow) g.stroke(); };
+    for (const group of F.walls) path(group, true);
+    for (const a of F.areas) if (a.k !== 'outdoor') path([a.p], true);
+    for (const p of F.fixtures) path([p], true);
+    for (const [x, y, w, h] of F.gaps) g.fillRect(x - 3, y - 3, w + 6, h + 6);
+    const barrier = g.getImageData(0, 0, W, H).data, open = new Uint8Array(W * H), todo = [0];
+    open[0] = 1;
+    while (todo.length) {
+      const i = todo.pop(), x = i % W;
+      for (const j of [x > 0 ? i - 1 : -1, x < W - 1 ? i + 1 : -1, i - W, i + W]) if (j >= 0 && j < W * H && !open[j] && barrier[j * 4 + 3] < 128) { open[j] = 1; todo.push(j); }
+    }
+    // outdoor areas count as open too, except where a wall, an opening or a room covers them
+    g.clearRect(-M, -M, W, H);
+    for (const a of F.areas) if (a.k === 'outdoor') path([a.p]);
+    g.globalCompositeOperation = 'destination-out';
+    for (const group of F.walls) path(group);
+    for (const a of F.areas) if (a.k !== 'outdoor') path([a.p]);
+    for (const [x, y, w, h] of F.gaps) g.fillRect(x, y, w, h);
+    const out = g.getImageData(0, 0, W, H).data;
+    for (let i = 0; i < W * H; i++) if (out[i * 4 + 3] > 127) open[i] = 1;
+    const isOpen = (x, y) => open[Math.floor(y + M) * W + Math.floor(x + M)] === 1;
+    const far = ([x, y]) => isOpen(x, y) && [...Array(16).keys()].every(k => isOpen(x + 2 * Math.cos(k * Math.PI / 8), y + 2 * Math.sin(k * Math.PI / 8)));
+    return [...new Set(pts.filter(far).map(p => `${p[2]} ${p[0].toFixed(1)},${p[1].toFixed(1)}`))];
+  }), floors);
+  for (const [fi, out] of bad.entries()) assert(!out.length, `floor ${fi}: ${out.length} points out in the open: ${out.slice(0, 12).join('; ')}`);
   assert.equal(errors.join('\n'), '', 'page errors');
 }
