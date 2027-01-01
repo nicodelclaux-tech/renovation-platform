@@ -81,10 +81,11 @@
   /* Under a window the wall is the sill box floorGroup builds from the gap rectangle, which no wall
    * ring crosses: its long sides that face a room get skirting too, cut at doors only. Where a wall
    * run ends beside the sill (traced a few cm apart), the sill run starts there, with its front in
-   * line with that wall's board, but at least 5 mm proud of the sill. */
+   * line with that wall's board, but at least 5 mm proud of the sill. Where instead a side wall's run
+   * comes up to the sill's end, the two are mitred into an inner corner. */
   function sillRuns(F, walls, roomSpans) {
     const out = [], doors = F.gaps.filter(g => !g[4]);
-    const ends = walls.flatMap(r => [{ p: r.from.p, n: r.n }, { p: r.to.p, n: r.n }]);
+    const ends = walls.flatMap(r => [{ end: r.from, other: r.to, n: r.n }, { end: r.to, other: r.from, n: r.n }]);
     for (const [gx, gy, gw, gh, win] of F.gaps) {
       if (!win) continue;
       const k = gw >= gh ? 0 : 1, c = 1 - k, lo = [gx, gy], size = [gw, gh];
@@ -93,18 +94,27 @@
         a[k] = lo[k]; a[c] = lo[c] + (sign > 0 ? size[c] : 0); d[k] = 1; n[c] = sign;
         const e = { a, d, n, len };
         for (const span of roomSpans(a, d, n, len)) for (const [t0, t1] of outsideOpenings(doors, e, span)) {
-          const end = (t, atSillEnd) => {
+          const end = (t, atSillEnd, inward) => {
             const p = [a[0] + d[0] * t, a[1] + d[1] * t];
             let near = null, best = Infinity;
             if (atSillEnd) for (const w of ends) {
-              const along = Math.abs(w.p[k] - p[k]), across = Math.abs(w.p[c] - p[c]);
+              const along = Math.abs(w.end.p[k] - p[k]), across = Math.abs(w.end.p[c] - p[c]);
               if (w.n[c] * sign > 0.9 && along <= 12 && across <= 8 && along + across < best) { near = w; best = along + across; }
             }
-            if (!near) return { p, m: n, d: DEPTH };
-            p[k] = near.p[k];
-            return { p, m: n, d: Math.max(0.5, (near.p[c] - a[c]) * sign + DEPTH) };
+            if (near) {
+              p[k] = near.end.p[k];
+              return { p, m: n, d: Math.max(0.5, (near.end.p[c] - a[c]) * sign + DEPTH) };
+            }
+            // a side wall: its end is at (or a little short of) the sill face, and the corner is inner
+            const side = atSillEnd && ends.find(w => Math.abs(w.n[k]) > 0.9 && w.n[k] * inward > 0 && (w.other.p[c] - w.end.p[c]) * sign > 0 &&
+              Math.abs(w.end.p[k] - p[k]) <= 3 && Math.abs(w.end.p[c] - a[c]) <= 10);
+            if (!side) return { p, m: n, d: DEPTH };
+            const m = [n[0] + side.n[0], n[1] + side.n[1]];
+            p[k] = side.end.p[k];
+            side.end.p = p.slice(); side.end.m = m;
+            return { p, m, d: DEPTH };
           };
-          out.push({ from: end(t0, t0 < 0.5), to: end(t1, t1 > len - 0.5), n, cuts: doors });
+          out.push({ from: end(t0, t0 < 0.5, 1), to: end(t1, t1 > len - 0.5, -1), n, cuts: doors });
         }
       }
     }
@@ -116,8 +126,11 @@
    * cm apart. */
   function outsideOpenings(gaps, e, span) {
     let spans = [span];
-    for (const [gx, gy, gw, gh] of gaps) {
-      const alongX = gw >= gh, mx = alongX ? 0.05 : 8, my = alongX ? 8 : 0.05;
+    for (const [gx, gy, gw, gh, win] of gaps) {
+      const alongX = gw >= gh;
+      // (a side wall running into a window sill goes right up to its face)
+      const across = win && Math.abs(e.d[alongX ? 1 : 0]) > 0.9 ? 0 : 8;
+      const mx = alongX ? 0.05 : across, my = alongX ? across : 0.05;
       let lo = 0, hi = e.len;
       for (const [k, min, max] of [[0, gx - mx, gx + gw + mx], [1, gy - my, gy + gh + my]]) {
         const p = e.a[k], v = e.d[k], from = min - Math.max(0, e.n[k] * DEPTH), to = max - Math.min(0, e.n[k] * DEPTH);

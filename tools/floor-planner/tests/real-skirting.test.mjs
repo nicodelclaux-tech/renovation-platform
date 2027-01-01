@@ -275,3 +275,38 @@ export async function skirtingStaysInRooms() {
   for (const [fi, out] of bad.entries()) assert(!out.length, `floor ${fi}: ${out.length} points out in the open: ${out.slice(0, 12).join('; ')}`);
   assert.equal(errors.join('\n'), '', 'page errors');
 }
+
+// 8. Where a side wall meets a window sill, its board and band reach the sill: no bare notch in the
+//    corner. Each corner: floor, the corner in plan cm, the way along the side wall away from the
+//    sill, and the way out of that wall into the room.
+export async function skirtingInSillCorners() {
+  const { page, errors } = await show(false);
+  const floors = await partMeshes(page);
+  const corners = [
+    [2, 597, 282, 0, -1, -1, 0], [2, 597, 290, 0, 1, -1, 0], [2, 42, 256, 0, 1, 1, 0],
+    [2, 258, 534, -1, 0, 0, 1], [2, 269, 534, 1, 0, 0, 1], [2, 411, 534, -1, 0, 0, 1], [2, 422, 534, 1, 0, 0, 1],
+    [3, 587, 562, 0, -1, -1, 0], [4, 586, 390, 0, -1, -1, 0], [4, 586, 400, 0, 1, -1, 0],
+  ];
+  // distance in plan from a point to a triangle
+  const dist = (x, z, t) => {
+    const s = [0, 1, 2].map(i => { const a = t[i], b = t[(i + 1) % 3]; return (b[0] - a[0]) * (z - a[2]) - (b[2] - a[2]) * (x - a[0]); });
+    const area = (t[1][0] - t[0][0]) * (t[2][2] - t[0][2]) - (t[1][2] - t[0][2]) * (t[2][0] - t[0][0]);
+    if (Math.abs(area) > 1e-3 && (s.every(v => v >= 0) || s.every(v => v <= 0))) return 0;
+    return Math.min(...[0, 1, 2].map(i => {
+      const a = t[i], b = t[(i + 1) % 3], dx = b[0] - a[0], dz = b[2] - a[2], L = dx * dx + dz * dz;
+      const u = L ? Math.max(0, Math.min(1, ((x - a[0]) * dx + (z - a[2]) * dz) / L)) : 0;
+      return Math.hypot(x - a[0] - u * dx, z - a[2] - u * dz);
+    }));
+  };
+  const bare = [];
+  for (const [fi, x, y, ax, ay, nx, ny] of corners) {
+    const [board, band] = floors[fi].meshes;
+    for (let k = 0; k <= 10; k++) {
+      const px = x + ax * k, py = y + ay * k;
+      if (!board.tris.some(t => dist(px, py, t) <= 1)) bare.push(`floor ${fi} ${x},${y}: board at ${px},${py}`);
+      if (!band.tris.some(t => dist(px + nx * 5, py + ny * 5, t) <= 1)) bare.push(`floor ${fi} ${x},${y}: band at ${px + nx * 5},${py + ny * 5}`);
+    }
+  }
+  assert(!bare.length, `${bare.length} bare points: ${bare.slice(0, 40).join('; ')}`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
