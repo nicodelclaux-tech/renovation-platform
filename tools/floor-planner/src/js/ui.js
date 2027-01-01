@@ -91,7 +91,8 @@ function setFloor(i) {
   if (i === S.view.floor || !PLAN[i]) return;
   S.view.floor = i; S.sel.clear(); S.selNote = null; S.selMeasure = null; baseKey = '';
   if (cams[i]) { cam = { ...cams[i] }; applyCam(); } else fitView();
-  if (V3.ready) { mark3d(true); if (V3.walk) setWalk(false); }
+  // a walk goes on from the new floor's main room
+  if (V3.ready) { mark3d(true); if (V3.walk) setWalk(true); }
   renderAll();
   autoFrame3d();
 }
@@ -758,7 +759,7 @@ function customDialog() {
 }
 
 function shortcutsDialog() {
-  const k = [['Select / pan / measure / note', 'V H M N'], ['Pan while held', 'Space'], ['Select next / previous piece', ']  ·  ['], ['Rotate 90°', 'R  ·  Shift R'], ['Move', 'Arrows  ·  Shift = 10 cm'], ['Duplicate', '⌘/Ctrl D'], ['Copy / paste', '⌘/Ctrl C  V'], ['Undo / redo', '⌘/Ctrl Z  ·  Shift ⌘/Ctrl Z'], ['Select all on floor', '⌘/Ctrl A'], ['Delete', 'Delete / Backspace'], ['Lock', 'K'], ['Floors', '1 – 5  ·  PgUp PgDn'], ['Plan / split / 3D', '` cycles'], ['Zoom', '+  −  ·  0 to fit'], ['Grid / snap / clearance', 'G  S  C'], ['Distances / labels / original', 'D  L  O'], ['Bypass snapping', 'Hold Alt while dragging'], ['Rotate in 45° steps', 'Hold Shift on the round handle'], ['Command palette', '⌘/Ctrl K']];
+  const k = [['Select / pan / measure / note', 'V H M N'], ['Pan while held', 'Space'], ['Select next / previous piece', ']  ·  ['], ['Rotate 90°', 'R  ·  Shift R'], ['Move', 'Arrows  ·  Shift = 10 cm'], ['Duplicate', '⌘/Ctrl D'], ['Copy / paste', '⌘/Ctrl C  V'], ['Undo / redo', '⌘/Ctrl Z  ·  Shift ⌘/Ctrl Z'], ['Select all on floor', '⌘/Ctrl A'], ['Delete', 'Delete / Backspace'], ['Lock', 'K'], ['Floors', '1 – 5  ·  PgUp PgDn'], ['Walk (3D)', 'W A S D  ·  ← → turn  ·  Q E eye height'], ['Plan / split / 3D', '` cycles'], ['Zoom', '+  −  ·  0 to fit'], ['Grid / snap / clearance', 'G  S  C'], ['Distances / labels / original', 'D  L  O'], ['Bypass snapping', 'Hold Alt while dragging'], ['Rotate in 45° steps', 'Hold Shift on the round handle'], ['Command palette', '⌘/Ctrl K']];
   openModal('Shortcuts and tips', `<div class="kbd">${k.map(([a, b]) => `<div><span>${a}</span><kbd>${b}</kbd></div>`).join('')}</div>
   <h3 style="font-size:13px;margin:18px 0 6px">How to use it</h3><div class="about">
   <p>Drag pieces from <b>My furniture</b> or the <b>Library</b> onto the plan. Drag to move, use the round handle to rotate and the square handles to resize. Pieces snap to walls, to the 5 cm grid and into line with each other.</p>
@@ -823,6 +824,7 @@ function cycleSelection(dir) {
   S.sel = new Set([it.id]); S.selNote = null; S.selMeasure = null;
   focusItem(it); renderAll();
 }
+const WALK_KEYS = ['w', 'a', 's', 'd', 'q', 'e', 'arrowup', 'arrowdown', 'arrowleft', 'arrowright', 'pageup', 'pagedown'];
 function bindKeys() {
   addEventListener('keydown', e => {
     const tag = e.target.tagName, typing = /INPUT|TEXTAREA|SELECT/.test(tag) || e.target.isContentEditable;
@@ -840,7 +842,12 @@ function bindKeys() {
     }
     if (V3.walk && V3.visible) {
       if (e.key === 'Escape') { setWalk(false); return; }
-      V3.keys.add(k === 'shift' ? 'shift' : k); if (['arrowup', 'arrowdown', 'arrowleft', 'arrowright', ' '].includes(k)) e.preventDefault(); return;
+      if (/^[1-5]$/.test(e.key)) { setFloor(+e.key - 1); return; }
+      // any key stops a glide; the walking keys are held
+      cancelGlide();
+      if (WALK_KEYS.includes(k)) { V3.keys.add(k); e.preventDefault(); }
+      else if (k === ' ') e.preventDefault();
+      return;
     }
     if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
     if (mod && k === 'y') { e.preventDefault(); redo(); return; }
@@ -877,7 +884,7 @@ function bindKeys() {
   });
   addEventListener('keyup', e => {
     const k = e.key.toLowerCase();
-    V3.keys.delete(k); if (k === 'shift') V3.keys.delete('shift');
+    V3.keys.delete(k);
     if (e.key === ' ') { spaceDown = false; $('plan').classList.remove('panning'); }
   });
   addEventListener('blur', () => { V3.keys.clear(); spaceDown = false; });

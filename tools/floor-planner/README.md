@@ -37,8 +37,13 @@ three.js included, is inside the file. Work is saved in the browser.
   - a camera that frames what is shown, whatever the pane's shape;
   - cutaway walls;
   - an "exploded" spread between floors;
-  - walk-through (WASD, drag to look), and *Go to room*, which starts the walk
-    at eye height from the room's best viewpoint;
+  - walk-through at eye height: W A S D or the arrows to move (← → turn),
+    Q / E for eye height, drag to look, and click the floor to walk there along
+    a route round walls and furniture; walls, windows, joinery and solid pieces
+    block you, doorways do not. *Go to room* starts the walk from the room's
+    best viewpoint. While walking, the plan shows you as a dot with a view cone:
+    drag the dot to move, its rim handle to turn, or click a room name to walk
+    there;
   - drag pieces on the floor.
 - **Planning.**
   - Layout versions: duplicate, rename, delete.

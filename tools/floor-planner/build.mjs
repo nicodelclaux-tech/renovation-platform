@@ -10,7 +10,7 @@ const plan = JSON.parse(read('src/plan-data.json'));
 const underlay = Object.fromEntries(plan.map(f => [f.id, 'data:image/webp;base64,' + readFileSync(join(root, 'src/underlay', f.id + '.webp')).toString('base64')]));
 const data = `const PLAN = ${JSON.stringify(plan)};\nconst UNDERLAY = ${JSON.stringify(underlay)};`.replace(/</g, '\\u003c');
 const vendor = ['vendor/three.min.js', 'vendor/OrbitControls.js', 'vendor/GLTFExporter.js', 'vendor/RoomEnvironment.js'].map(read).join('\n;\n');
-const app = ['catalog.js', 'icons.js', 'core.js', 'plan2d.js', 'view3d.js', 'export.js', 'ui.js', 'app.js'].map(f => `// ---- ${f}\n` + read('src/js/' + f)).join('\n');
+const app = ['catalog.js', 'icons.js', 'core.js', 'walk.js', 'plan2d.js', 'view3d.js', 'export.js', 'ui.js', 'app.js'].map(f => `// ---- ${f}\n` + read('src/js/' + f)).join('\n');
 const html = read('src/index.html')
   .replace('/*STYLE*/', () => read('src/styles.css'))
   .replace('/*DATA*/', () => data)

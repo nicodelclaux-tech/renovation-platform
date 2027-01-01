@@ -13,6 +13,8 @@ const V3 = {
   ready: false, visible: false, scope: 'floor', explode: 0, cutaway: true, walk: false,
   renderer: null, scene: null, camera: null, controls: null, building: null, furniture: null, selBox: null,
   dirtyBuild: true, dirtyFurn: true, needRender: true, keys: new Set(), yaw: 0, pitch: 0, lastT: 0, drag: null,
+  // the walker: plan point (cm) on the current floor, eye height (m), eased key speeds, route glide
+  wp: null, eye: 1.6, vel: null, glide: null, stillSince: 0, wasMoving: false,
 };
 /* Soft image-based light (three's RoomEnvironment, vendored) plus one warm key light that casts the
  * building's shadows. Tuned so a flat-lit top face renders close to its sRGB colour. */
@@ -159,13 +161,21 @@ function loop3d(t) {
   sync3d();
   // never mid-drag: the drag ray comes from this camera (the re-frame waits for the release)
   if (V3.wantFrame && !V3.walk && !V3.drag) frame3d();
-  const dt = Math.min(0.05, (t - V3.lastT) / 1000); V3.lastT = t;
-  if (V3.walk) walkStep(dt);
+  const dt = Math.min(0.1, (t - V3.lastT) / 1000); V3.lastT = t;
+  let moving = false;
+  if (V3.walk) moving = walkStep(dt);
   else {
-    if (V3.controls.update()) V3.needRender = true;
+    if (V3.controls.update()) { V3.needRender = true; moving = true; }
     const near = nearFor(V3.camera.position.distanceTo(V3.controls.target));
     if (Math.abs(near - V3.camera.near) > 0.005) { V3.camera.near = near; V3.camera.updateProjectionMatrix(); V3.needRender = true; }
   }
+  // the selection card keeps clear of the plan's walker marker once the walker stops
+  if (!moving && V3.wasMoving && V3.walk) placeCard();
+  V3.wasMoving = moving;
+  // cheaper frames while the camera moves; full resolution once it has been still for 200 ms
+  const ratio = Math.min(devicePixelRatio, 2);
+  if (moving) { V3.stillSince = t; if (V3.renderer.getPixelRatio() !== 1) V3.renderer.setPixelRatio(1); }
+  else if (t - V3.stillSince > 200 && V3.renderer.getPixelRatio() !== ratio) { V3.renderer.setPixelRatio(ratio); V3.needRender = true; }
   if (V3.needRender) { V3.renderer.render(V3.scene, V3.camera); V3.needRender = false; }
 }
 
@@ -180,7 +190,8 @@ function disposeGroup(g) { g.traverse(o => { if (o.geometry) o.geometry.dispose(
 function buildBuilding() {
   V3.dirtyBuild = false;
   disposeGroup(V3.building);
-  for (const fi of floorsShown()) { const grp = floorGroup(fi, V3.cutaway); grp.position.y = floorElev(fi); V3.building.add(grp); }
+  // walking at eye height sees full-height walls (cut walls would stop below the eye)
+  for (const fi of floorsShown()) { const grp = floorGroup(fi, V3.cutaway && !V3.walk); grp.position.y = floorElev(fi); V3.building.add(grp); }
   // aim the sun at the building
   const b = new THREE.Box3().setFromObject(V3.building), c = b.getCenter(new THREE.Vector3());
   V3.sun.target.position.copy(c); V3.sun.position.set(c.x + 9, c.y + 18, c.z + 7);
@@ -551,7 +562,7 @@ function setup3dPointer(el) {
   const pick = e => { const r = el.getBoundingClientRect(); v.set(((e.clientX - r.left) / r.width) * 2 - 1, -((e.clientY - r.top) / r.height) * 2 + 1); ray.setFromCamera(v, V3.camera); };
   el.addEventListener('pointerdown', e => {
     blurInspector();
-    if (V3.walk) { V3.look = { x: e.clientX, y: e.clientY }; el.setPointerCapture(e.pointerId); return; }
+    if (V3.walk) { if (e.button === 0) { V3.look = { x: e.clientX, y: e.clientY, moved: 0 }; el.setPointerCapture(e.pointerId); } return; }
     if (e.button !== 0) return;
     pick(e);
     const hit = ray.intersectObjects(V3.furniture.children, true)[0];
@@ -568,7 +579,14 @@ function setup3dPointer(el) {
     begin(); V3.drag = { it, plane, ox: it.x - (p.x * 100 - PLAN[it.f].origin[0]), oy: it.y - (p.z * 100 - PLAN[it.f].origin[1]), moved: false };
   });
   el.addEventListener('pointermove', e => {
-    if (V3.walk && V3.look) { V3.yaw -= (e.clientX - V3.look.x) * 0.005; V3.pitch = clamp(V3.pitch - (e.clientY - V3.look.y) * 0.004, -1.2, 1.2); V3.look = { x: e.clientX, y: e.clientY }; V3.needRender = true; return; }
+    if (V3.walk && V3.look) {
+      const dx = e.clientX - V3.look.x, dy = e.clientY - V3.look.y;
+      Object.assign(V3.look, { x: e.clientX, y: e.clientY, moved: V3.look.moved + Math.abs(dx) + Math.abs(dy) });
+      // looking round takes over from a glide (a click's few pixels of jitter do not)
+      if (V3.look.moved > WALK.clickPx) cancelGlide();
+      V3.yaw -= dx * WALK.look; V3.pitch = clamp(V3.pitch - dy * WALK.look, -WALK.pitch, WALK.pitch);
+      placeWalker(); return;
+    }
     if (!V3.drag) return;
     pick(e); const p = new THREE.Vector3(); if (!ray.ray.intersectPlane(V3.drag.plane, p)) return;
     const it = V3.drag.it, F = PLAN[it.f];
@@ -579,7 +597,11 @@ function setup3dPointer(el) {
     if (g) { const [X, Z] = toWorldXZ(it.f, it.x, it.y); g.position.x = X; g.position.z = Z; if (V3.selBox) pieceBox(g, V3.selBox.box); V3.needRender = true; }
   });
   const up = e => {
-    if (V3.walk) { V3.look = null; return; }
+    if (V3.walk) {
+      const l = V3.look; V3.look = null;
+      if (l && l.moved <= WALK.clickPx && e.type === 'pointerup') { pick(e); clickInWalk(ray); }
+      return;
+    }
     if (V3.drag) { const moved = V3.drag.moved; V3.drag = null; V3.controls.enabled = true; if (moved) { commit('Move'); renderAll(); } else H.pending = null; return; }
     if (V3.downAt && Math.hypot(e.clientX - V3.downAt[0], e.clientY - V3.downAt[1]) < 4 && S.sel.size) { S.sel.clear(); renderAll(); }
     V3.downAt = null;
@@ -664,23 +686,103 @@ function defaultRoom(f) {
 }
 
 /* ---------- walk-through ---------- */
+/* Where a walk starts when a floor has no room viewpoint: its main room's label, or the floor's centre. */
+function fallbackViewpoint(f) {
+  const F = PLAN[f], l = F.labels[defaultRoom(f)], x = l ? l.x : F.w / 2, y = l ? l.y : F.h / 2;
+  return { x, y, yaw: 0, pitch: 0, eye: EYE };
+}
 /* Walk on or off. `vp` (a roomViewpoint) says where to start; by default the floor's main room. */
 function setWalk(on, vp) {
+  const was = V3.walk;
   V3.walk = on; $('walkBtn').setAttribute('aria-pressed', String(on));
   $('walkHelp').hidden = !on;
   V3.controls.enabled = !on;
+  V3.glide = null; V3.look = null; V3.keys.clear(); resetWalkSpeeds();
+  if (was !== on) mark3d(true);   // full-height walls while walking, the cutaway again after
   if (on) {
-    vp = vp || roomViewpoint(S.view.floor, defaultRoom(S.view.floor));
-    V3.camera.position.fromArray(vp.pos); V3.yaw = vp.yaw; V3.pitch = vp.pitch; V3.camera.near = 0.05; V3.camera.updateProjectionMatrix();
-    walkStep(0);
+    const f = S.view.floor;
+    vp = vp || roomViewpoint(f, defaultRoom(f)) || fallbackViewpoint(f);
+    // start where the walker fits (the viewpoint nearly always is such a place)
+    const wk = walkable(f), p = nearestStand(wk, vp, WALK.radius, 45) || { x: vp.x, y: vp.y };
+    V3.wp = p; V3.eye = vp.eye || EYE; V3.yaw = vp.yaw; V3.pitch = vp.pitch || 0;
+    V3.camera.near = 0.05; V3.camera.updateProjectionMatrix();
+    placeWalker();
     $('view3d').focus();
-  } else frame3d();
+  } else { V3.wp = null; frame3d(); }
+  $('plan').classList.toggle('walking', on);
+  renderDynamic();   // the marker, and room names as walk targets
   V3.needRender = true;
 }
 /* "Go to room": walk from the room's best viewpoint. */
 function goToRoom(li) {
   const vp = roomViewpoint(S.view.floor, li);
   if (vp) setWalk(true, vp);
+}
+/* While walking: walk along a route to the room's best viewpoint, turning to its view at the end
+ * (straight there when no route reaches it). */
+function walkToRoom(li) {
+  const vp = roomViewpoint(S.view.floor, li);
+  if (!vp) return;
+  if (!glideTo({ x: vp.x, y: vp.y }, vp.yaw)) setWalk(true, vp);
+}
+/* Glide along a route from the walker to plan point p (snapped to where the walker fits); false when
+ * no route reaches it. */
+function glideTo(p, endYaw) {
+  const path = walkRoute(walkable(S.view.floor), V3.wp, p);
+  if (!path) return false;
+  resetWalkSpeeds();
+  V3.glide = makeGlide(path, V3.yaw, endYaw);
+  V3.needRender = true;
+  return true;
+}
+function cancelGlide() { V3.glide = null; }
+function resetWalkSpeeds() { V3.vel = { fwd: { x: 0, v: 0 }, side: { x: 0, v: 0 }, turn: { x: 0, v: 0 }, lift: { x: 0, v: 0 } }; }
+/* A click in 3D while walking (the ray is set): a piece selects it; the floor (rugs count as floor)
+ * walks there. */
+function clickInWalk(ray) {
+  const f = S.view.floor;
+  const hit = ray.intersectObjects([V3.building, V3.furniture], true).find(h => !h.object.userData.contact);
+  if (!hit) return;
+  let o = hit.object; while (o && !o.userData.id) o = o.parent;
+  const it = o && layout().items.find(i => i.id === o.userData.id);
+  if (it && it.f !== f) return;   // a piece on a lower floor (Up to this floor)
+  if (it && !isRug(it)) { S.sel.clear(); S.sel.add(it.id); S.selNote = null; S.selMeasure = null; renderAll(); return; }
+  if (hit.point.y < floorElev(f) - 0.05) return;   // a lower floor seen through a stair void
+  const o0 = PLAN[f].origin;
+  glideTo({ x: hit.point.x * 100 - o0[0], y: hit.point.z * 100 - o0[1] });
+}
+/* Put the camera where the walker stands and looks, and the plan marker with it. */
+function placeWalker() {
+  const f = S.view.floor, [X, Z] = toWorldXZ(f, V3.wp.x, V3.wp.y), c = V3.camera, cp = Math.cos(V3.pitch);
+  c.position.set(X, floorElev(f) + V3.eye, Z);
+  c.lookAt(X - Math.sin(V3.yaw) * cp, c.position.y + Math.sin(V3.pitch), Z - Math.cos(V3.yaw) * cp);
+  V3.needRender = true;
+  renderWalker();
+}
+/* One frame of walking: a glide, or the keys' eased speeds (W S / ↑ ↓ forward and back, A D to the
+ * side, ← → turn, Q E / PgDn PgUp eye height), with collision. True while anything moved. */
+function walkStep(dt) {
+  if (!V3.wp) return false;
+  if (V3.glide) {
+    const g = V3.glide.step(dt);
+    V3.wp = g.pos; V3.yaw = g.yaw; if (g.done) V3.glide = null;
+    placeWalker(); return true;
+  }
+  const k = V3.keys, on = (...n) => n.some(x => k.has(x)) ? 1 : 0, v = V3.vel;
+  const fwd = on('w', 'arrowup') - on('s', 'arrowdown'), side = on('d') - on('a'), turn = on('arrowleft') - on('arrowright'), lift = on('e', 'pageup') - on('q', 'pagedown');
+  if (!fwd && !side && !turn && !lift && Object.values(v).every(s => !s.x && !s.v)) return false;
+  v.fwd = springStep(v.fwd, fwd * WALK.speed, dt, EASE_OMEGA, 1);
+  v.side = springStep(v.side, side * WALK.speed, dt, EASE_OMEGA, 1);
+  v.turn = springStep(v.turn, turn * WALK.turn, dt, EASE_OMEGA, 1e-3);
+  v.lift = springStep(v.lift, lift * WALK.lift, dt, EASE_OMEGA, 1);
+  if (v.turn.x) V3.yaw += v.turn.x * dt;
+  if (v.lift.x) V3.eye = clamp(V3.eye + v.lift.x * dt / 100, WALK.eyeMin, WALK.eyeMax);
+  if (v.fwd.x || v.side.x) {
+    const s = Math.sin(V3.yaw), c = Math.cos(V3.yaw), f = v.fwd.x * dt, sd = v.side.x * dt;
+    V3.wp = walkable(S.view.floor).move(V3.wp, { x: V3.wp.x - s * f + c * sd, y: V3.wp.y - c * f - s * sd }, WALK.radius);
+  }
+  placeWalker();
+  return true;
 }
 /* The Go to room menu lists the current floor's rooms (rebuilt when the floor changes). */
 let roomMenuFloor = -1;
@@ -692,18 +794,6 @@ function renderRoomMenu() {
   el.innerHTML = '<option value="">Go to room…</option>' + inside.map(opt).join('') + (outside.length ? `<optgroup label="Outside">${outside.map(opt).join('')}</optgroup>` : '');
   el.value = '';
 }
-function walkStep(dt) {
-  const k = V3.keys, sp = (k.has('shift') ? 3 : 1.4) * dt;
-  let fx = 0, fz = 0;
-  if (k.has('w') || k.has('arrowup')) fz += 1; if (k.has('s') || k.has('arrowdown')) fz -= 1;
-  if (k.has('a') || k.has('arrowleft')) fx -= 1; if (k.has('d') || k.has('arrowright')) fx += 1;
-  if (k.has('q')) V3.yaw += dt * 1.6; if (k.has('e')) V3.yaw -= dt * 1.6;
-  const dir = new THREE.Vector3(-Math.sin(V3.yaw), 0, -Math.cos(V3.yaw)), right = new THREE.Vector3(-dir.z, 0, dir.x);
-  if (fx || fz) { V3.camera.position.addScaledVector(dir, fz * sp).addScaledVector(right, fx * sp); V3.needRender = true; }
-  const look = new THREE.Vector3().copy(V3.camera.position).add(new THREE.Vector3(-Math.sin(V3.yaw) * Math.cos(V3.pitch), Math.sin(V3.pitch), -Math.cos(V3.yaw) * Math.cos(V3.pitch)));
-  V3.camera.lookAt(look);
-}
-
 function show3d(on) {
   V3.visible = on;
   if (on) {
@@ -731,4 +821,4 @@ function exportScene() {
 function disposeExport(root) { disposeGroup(root); }
 
 // handles for automated checks
-Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RUG_TEX.size, roomViewpoint, roomList, tone3d, neutral3d, muted3d, EYE, floorElev, isRug });
+Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RUG_TEX.size, roomViewpoint, roomList, walkable, walkRoute, nearestStand, placeWalker, WALK, cell, tone3d, neutral3d, muted3d, EYE, floorElev, isRug });

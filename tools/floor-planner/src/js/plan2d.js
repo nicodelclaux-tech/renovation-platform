@@ -315,8 +315,12 @@ function renderDynamic() {
   const { placed, taken } = placeRoomLabels(F, k, pins, l => l.dims && big
     ? [['rl', l.n, RL, 12, -3], ['rs', dimsText(l.dims), RS, 10.5, 12]]
     : [['rl', l.n, RL, 12, 4]]);
-  for (const { l, lines, dx, dy } of placed) for (const [cls, t, , px, oy] of lines)
-    lab += `<text class="${cls}" x="${l.x + dx}" y="${l.y + oy * k + dy}" style="font-size:${px * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(t)}</text>`;
+  // while walking, a room's name is a target: a click walks there
+  const rooms = V3.walk ? new Set(roomList(S.view.floor).map(r => r.i)) : null;
+  for (const { l, lines, dx, dy } of placed) for (const [cls, t, , px, oy] of lines) {
+    const li = F.labels.indexOf(l), room = rooms && cls === 'rl' && rooms.has(li) ? ` data-room="${Number(li)}"` : '';
+    lab += `<text class="${cls}"${room} x="${l.x + dx}" y="${l.y + oy * k + dy}" style="font-size:${px * k}px;paint-order:stroke;stroke:var(--rlhalo);stroke-width:${3 * k}px">${esc(t)}</text>`;
+  }
   // item labels: hovered and selected pieces always; the rest by size, largest first, and only
   // where they clear the room labels and the item labels already placed
   if (S.view.labels) {
@@ -358,7 +362,24 @@ function renderDynamic() {
 
   renderClearances();
   renderSelectionUI();
+  renderWalker();
   placeCard();
+}
+
+/* The walker on the plan while walking: a dot (drag to move) with a view cone as wide as the 3D
+ * view, and a handle on its rim (drag to turn). Screen-sized; the selection card keeps clear of it. */
+function renderWalker() {
+  const g = $('lyWalk'); if (!g) return;
+  if (!V3.walk || !V3.wp) { if (g.firstChild) g.innerHTML = ''; return; }
+  const k = 1 / cam.s, L = 64 * k, c = V3.camera;
+  const half = c ? Math.atan(Math.tan(c.fov * Math.PI / 360) * c.aspect) : 0.6;
+  const ex = Math.sin(half) * L, ey = -Math.cos(half) * L;
+  const x = Number(round1(V3.wp.x)), y = Number(round1(V3.wp.y)), rot = Number((-V3.yaw * 180 / Math.PI).toFixed(2));
+  g.innerHTML = `<g class="walker" data-card-avoid transform="translate(${x} ${y}) rotate(${rot})">` +
+    `<path class="wcone" d="M0 0L${-ex} ${ey}A${L} ${L} 0 0 1 ${ex} ${ey}Z"/>` +
+    `<line class="wrim" x1="0" y1="0" x2="0" y2="${-L}"/>` +
+    `<circle class="wturn" data-walker="turn" cx="0" cy="${-L}" r="${6 * k}"/>` +
+    `<circle class="wdot" data-walker="move" cx="0" cy="0" r="${8 * k}" stroke-width="${2.5 * k}"/></g>`;
 }
 
 function renderSelectionUI() {
@@ -412,6 +433,8 @@ let spaceDown = false;
 
 function hitInfo(e) {
   const t = e.target;
+  const w = t.closest && t.closest('[data-walker]'); if (w) return { walker: w.dataset.walker };
+  const rm = t.closest && t.closest('[data-room]'); if (rm) return { room: +rm.dataset.room };
   const h = t.closest && t.closest('[data-h]'); if (h) return { handle: h.dataset.h };
   const n = t.closest && t.closest('[data-note]'); if (n) return { note: n.dataset.note };
   const m = t.closest && t.closest('[data-measure]'); if (m) return { measure: m.dataset.measure };
@@ -455,7 +478,7 @@ function setupPlan() {
     // a double-click on a piece is handled in onDown (the first click re-renders the piece, so the
     // browser may not send a dblclick at all); here only empty canvas is left
     const h = downHit;
-    if (!h.item && !h.note && !h.measure && !h.handle) fitView();
+    if (!h.item && !h.note && !h.measure && !h.handle && !h.walker && h.room == null) fitView();
   });
   svg.addEventListener('dragover', e => { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
   svg.addEventListener('drop', e => {
@@ -502,6 +525,8 @@ function onDown(e) {
   }
   if (e.button !== 0) return;
   const hit = downHit;
+  if (hit.walker && V3.walk) { cancelGlide(); drag = { kind: 'walker', turn: hit.walker === 'turn' }; return; }
+  if (hit.room != null && V3.walk) { walkToRoom(hit.room); return; }
   if (S.view.tool === 'measure' && !hit.handle) {
     const [x, y] = snapPoint(wx, wy, e);
     drag = { kind: 'measure', x1: x, y1: y, x2: x, y2: y }; return;
@@ -574,6 +599,13 @@ function onMove(e) {
     if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 4) drag.tapClear = false;
     cam.x = drag.cam0.x - (e.clientX - drag.sx) / cam.s; cam.y = drag.cam0.y - (e.clientY - drag.sy) / cam.s; applyCam(); renderDynamic(); return;
   }
+  if (drag.kind === 'walker') {
+    if (!V3.walk) return;
+    // the walker follows wherever it fits (the nearest such point within 45 cm), so a drop is always clear
+    if (drag.turn) V3.yaw = yawOf(wx - V3.wp.x, wy - V3.wp.y);
+    else { const p = nearestStand(walkable(S.view.floor), { x: wx, y: wy }, WALK.radius, 45); if (p) V3.wp = p; }
+    placeWalker(); return;
+  }
   if (drag.kind === 'measure') { const [x, y] = snapPoint(wx, wy, e, [drag.x1, drag.y1]); drag.x2 = x; drag.y2 = y; renderDynamic(); return; }
   if (drag.kind === 'marquee') {
     drag.x2 = wx; drag.y2 = wy;
@@ -622,6 +654,7 @@ function onUp(e) {
   if (!drag) return;
   const k = drag.kind;
   if (k === 'pinch') { if (pointers.size < 2) drag = null; return; }
+  if (k === 'walker') { drag = null; placeCard(); return; }
   if (k === 'pan') { $('plan').classList.remove('panning'); if (drag.tapClear) { S.sel.clear(); S.selNote = null; S.selMeasure = null; drag = null; renderAll(); return; } }
   if (k === 'measure') {
     const len = Math.hypot(drag.x2 - drag.x1, drag.y2 - drag.y1);
