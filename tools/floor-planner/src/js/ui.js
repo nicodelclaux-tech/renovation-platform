@@ -146,10 +146,12 @@ function renderLibrary() {
   else if (LIB.cat !== 'all') defs = defs.filter(d => d.cat === LIB.cat);
   const card = d => {
     const left = d.own ? d.qty - placedCount(d.id) : null;
-    const si = d.own && SOURCE_INFO[d.q];
-    const src = si ? `<span class="badge ${esc(si[0])}" title="${esc(si[1])}">${esc(si[2])}</span>` : '';
-    return `<div class="card${left === 0 ? ' spent' : ''}" draggable="true" data-ref="${esc(d.id)}" tabindex="0" role="button" aria-label="Add ${esc(d.name)}">` +
-      `<div class="thumb">${iconThumb(d)}</div><div><div class="cname">${esc(d.name)}</div><div class="cmeta">${Number(d.w)} × ${Number(d.d)} cm ${src}</div></div>` +
+    // one quiet dot for sizes that are not yet confirmed (photo, partial, receipt, placeholder); its wording is the tooltip and part of the name
+    const si = d.own && SOURCE_INFO[d.q], unsure = si && si[0] !== 'verified' ? si[1] : '';
+    const dot = unsure ? `<span class="srcdot" title="Size: ${esc(unsure)}"></span>` : '';
+    const leftText = d.own ? `, ${Math.max(0, left)} of ${Number(d.qty)} left` : '';
+    return `<div class="card${left === 0 ? ' spent' : ''}" draggable="true" data-ref="${esc(d.id)}" tabindex="0" role="button" aria-label="Add ${esc(d.name)}, ${Number(d.w)} × ${Number(d.d)} cm${unsure ? `, size ${esc(unsure.toLowerCase())}` : ''}${leftText}">` +
+      `<div class="thumb">${iconThumb(d)}</div><div class="cname">${esc(d.name)}</div><div class="cmeta"><span>${Number(d.w)} × ${Number(d.d)} cm</span>${dot}</div>` +
       (d.own ? `<span class="qty${left ? '' : ' zero'}" title="${Math.max(0, left)} of ${Number(d.qty)} not yet placed in this layout">${Math.max(0, left)} left</span>` : '') + '</div>';
   };
   let html = '';
@@ -791,5 +793,5 @@ function bindUI() {
   $('frameBtn').onclick = () => { if (V3.walk) setWalk(false); frame3d(); };
   bindInspector(); bindLayoutMenu(); bindModal(); bindKeys();
   for (const b of document.querySelectorAll('[data-toggle]')) b.setAttribute('aria-pressed', String(!!S.view[b.dataset.toggle]));
-  $('legend').innerHTML = `<span><i style="background:transparent;border:2px dashed var(--bad)"></i>Fit issue</span><span><i style="background:repeating-linear-gradient(45deg,#3c8dbc55 0 2px,transparent 2px 5px);border:1px dashed #3c8dbc"></i>Space needed</span><span><i style="background:#2b6cb0"></i>Distance</span>`;
+  $('legend').innerHTML = `<span><i style="background:transparent;border:2px dashed var(--bad)"></i>Fit issue</span><span><i style="background:repeating-linear-gradient(45deg,#3c8dbc55 0 2px,transparent 2px 5px);border:1px dashed #3c8dbc"></i>Space needed</span><span><i style="background:#1f6f8b"></i>Distance</span>`;
 }

@@ -1,6 +1,6 @@
 // Responsive layout: the header never overlaps from 320 to 1440 px, every header feature is reachable on a
 // phone, touch targets are big enough, the plan fits clear of its floating chrome, toasts stay
-// off open dialogs, library badges stay on one line and plan labels never overprint each other.
+// off open dialogs and plan labels never overprint each other.
 import { open, assert, devices } from './helpers.mjs';
 
 const WIDTHS = [320, 390, 560, 768, 1024, 1100, 1180, 1280, 1440];
@@ -338,15 +338,3 @@ export async function toastsStayOffDialogs() {
   }
 }
 
-export async function libraryBadgesStayOnOneLine() {
-  const { page, errors } = await open({ viewport: { width: 1180, height: 900 } });
-  const r = await page.evaluate(() => ({
-    panel: Math.round(document.getElementById('leftPanel').getBoundingClientRect().width),
-    badges: [...document.querySelectorAll('#libList .badge')].map(b => ({ t: b.textContent, title: b.title, lines: Math.round(b.getBoundingClientRect().height / parseFloat(getComputedStyle(b).lineHeight || 16)), cut: b.scrollWidth > b.clientWidth + 0.5, h: b.getBoundingClientRect().height })),
-  }));
-  assert.equal(r.panel, 260, 'panel is 260 px');
-  assert(r.badges.length > 5, 'badges listed');
-  const bad = r.badges.filter(b => b.h > 22 || b.cut || !b.title);
-  assert.equal(bad.map(b => JSON.stringify(b)).join(), '', 'badges on one line, uncut, with the full text in the title');
-  assert.equal(errors.join('\n'), '', 'page errors');
-}

@@ -12,7 +12,7 @@ export async function photoPiecesPlaceAndRender() {
   for (const ref of NEW) {
     const card = page.locator(`.card[data-ref="${ref}"]`);
     assert.equal(await card.count(), 1, `${ref} card in Mine`);
-    assert(/Estimated/.test(await card.innerText()), `${ref} marked as estimated`);
+    assert.equal(await card.locator('.srcdot').getAttribute('title'), 'Size: Estimated from photo', `${ref} marked as estimated`);
     const n0 = await page.evaluate(() => planner.floorItems().length);
     await card.scrollIntoViewIfNeeded();
     await card.click();
