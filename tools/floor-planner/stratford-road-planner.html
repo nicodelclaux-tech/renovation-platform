@@ -7185,31 +7185,55 @@ Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RU
  *  - a slight exposure lift and a warmer sun, put back on the rebuild after walking ends. */
 const DAY_CFG = {
   lights: 4, reaim: 0.5,
-  patch: { len: 2.4, margin: 0.2, spread: 0.7, lift: 0.004, opacity: 0.5, color: 0xfff0d8 },
-  spot: { color: 0xfff1de, intensity: 3.6, distance: 4, angle: 1.2, penumbra: 1, decay: 1, reach: 1.2 },
+  patch: { len: 2.4, margin: 0.2, spread: 0.7, lift: 0.004, opacity: 0.28, color: 0xfff0d8 },
+  spot: { color: 0xfff1de, intensity: 5, distance: 4, angle: 1.2, penumbra: 1, decay: 1, reach: 1.2 },
   exposure: 1.05, sun: 0xffecd6,
 };
 /* A window's sill top and head (m above the floor) when the windows lane's windowInfo is absent. */
 const DAY_SILL = 0.85, DAY_HEAD = 2.1;
 
-/* The windows of floor fi as { x, z, y0, y1, width, normal: [nx, nz] } (world m, normal into the
- * room): windowInfo(fi) from the windows lane when it is there, otherwise from openings(fi). */
-function day_windows(fi) {
-  if (typeof windowInfo === 'function') return windowInfo(fi);
-  if (!day_windows.cache) day_windows.cache = new Map();
-  if (day_windows.cache.has(fi)) return day_windows.cache.get(fi);
-  const F = PLAN[fi], o = F.origin;
-  const indoors = (X, Z) => F.areas.some(a => a.k !== 'outdoor' && pointInPoly(X * 100 - o[0], Z * 100 - o[1], a.p));
-  const out = [];
-  for (const w of openings(fi)) {
-    if (w.kind !== 'window') continue;
-    // the normal is across the wall (the gap's short side); it points to the side that is indoors
-    const n = w.along === 'x' ? [0, 1] : [1, 0], d = w.depth / 2 + 0.3;
-    const a = indoors(w.x + n[0] * d, w.z + n[1] * d), b = indoors(w.x - n[0] * d, w.z - n[1] * d);
-    if (a === b) continue;   // indoors on both sides, or neither: no daylight falls through it
-    out.push({ x: w.x, z: w.z, y0: DAY_SILL, y1: DAY_HEAD, width: w.width, depth: w.depth, normal: a ? n : [-n[0], -n[1]] });
+/* What lies on side s (+1 / −1 along the wall's normal axis) of window opening o: indoor and outdoor
+ * area hits of probes across the glass width (−40 %…+40 %) at 10, 30 and 60 cm beyond the wall face,
+ * in plan cm. The same probes as the windows lane's win_side. */
+function day_probe(fi, o, s) {
+  const F = PLAN[fi], [ox, oy] = F.origin, cx = o.x * 100 - ox, cy = o.z * 100 - oy, acrossX = o.along === 'z';
+  let inn = 0, out = 0;
+  for (const d of [10, 30, 60]) for (let t = -0.4; t <= 0.4001; t += 0.2) {
+    const a = o.depth * 50 + d, b = t * o.clear, [x, y] = acrossX ? [cx + s * a, cy + b] : [cx + b, cy + s * a];
+    const ar = F.areas.find(ar => pointInPoly(x, y, ar.p));
+    if (ar) { if (ar.k === 'outdoor') out++; else inn++; }
   }
-  day_windows.cache.set(fi, out);
+  return { inn, out };
+}
+/* The side of opening o that is the room (+1 / −1): more indoor than outdoor probe hits, and on a
+ * tie the side facing the floor's content-box centre. */
+function day_side(fi, o, p, m) {
+  const d = (p.inn - p.out) - (m.inn - m.out);
+  if (d) return d > 0 ? 1 : -1;
+  const F = PLAN[fi], e = contentBox(F), [ox, oy] = F.origin;
+  const mid = o.along === 'z' ? e[0] + e[2] / 2 - (o.x * 100 - ox) : e[1] + e[3] / 2 - (o.z * 100 - oy);
+  return mid >= 0 ? 1 : -1;
+}
+/* The exterior windows of floor fi, as { x, z, y0, y1, width, normal: [nx, nz], face: [x, z] }
+ * (world m; normal into the room; face is the wall's inner face at the window's centre, where its
+ * floor patch starts). Positions, heights and normals come from windowInfo(fi) (the windows lane)
+ * when it is there, otherwise from openings(fi). Internal windows (indoor on both sides, no outdoor)
+ * let no daylight in and are left out, whichever the source. Cached per floor. */
+const DAY_WINS = new Map();
+function day_windows(fi) {
+  if (DAY_WINS.has(fi)) return DAY_WINS.get(fi);
+  const ops = openings(fi).filter(o => o.kind === 'window');
+  const info = typeof windowInfo === 'function' ? windowInfo(fi) : null;   // in the order of the window openings
+  const out = [];
+  ops.forEach((o, k) => {
+    const p = day_probe(fi, o, 1), m = day_probe(fi, o, -1);
+    if (p.inn && m.inn && !p.out && !m.out) return;   // an internal window
+    let w = info && info[k];
+    if (!w) { const s = day_side(fi, o, p, m); w = { x: o.x, z: o.z, y0: DAY_SILL, y1: DAY_HEAD, width: o.width, normal: o.along === 'z' ? [s, 0] : [0, s] }; }
+    const [nx, nz] = w.normal;
+    out.push(Object.assign({}, w, { face: [o.x + nx * o.depth / 2, o.z + nz * o.depth / 2] }));
+  });
+  DAY_WINS.set(fi, out);
   return out;
 }
 
@@ -7223,7 +7247,7 @@ function day_patchMaterial() {
   const smooth = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const u = (i + 0.5) / N, v = (j + 0.5) / N;   // v: 0 at the window, 1 into the room
-    const a = smooth(Math.min(u, 1 - u) / 0.3) * Math.pow(1 - v, 1.3) * smooth(v / 0.04);
+    const a = smooth(Math.min(u, 1 - u) / 0.45) * Math.pow(1 - v, 2) * smooth(v / 0.15);
     const k = (j * N + i) * 4; img.data[k] = img.data[k + 1] = img.data[k + 2] = 255; img.data[k + 3] = Math.round(a * 255);
   }
   g.putImageData(img, 0, 0);
@@ -7237,7 +7261,7 @@ function day_patchMaterial() {
 /* One floor patch for window w: a quad widening as it reaches into the room, uv v = 0 at the wall. */
 function day_patch(w) {
   const [nx, nz] = w.normal, tx = -nz, tz = nx, P = DAY_CFG.patch;
-  const x0 = w.x + nx * (w.depth || 0.2) / 2, z0 = w.z + nz * (w.depth || 0.2) / 2;
+  const [x0, z0] = w.face;
   const h0 = w.width / 2 + P.margin, h1 = w.width / 2 + P.spread, x1 = x0 + nx * P.len, z1 = z0 + nz * P.len, y = P.lift;
   const pos = [x0 - tx * h0, y, z0 - tz * h0, x0 + tx * h0, y, z0 + tz * h0, x1 + tx * h1, y, z1 + tz * h1, x1 - tx * h1, y, z1 - tz * h1];
   const geo = new THREE.BufferGeometry();

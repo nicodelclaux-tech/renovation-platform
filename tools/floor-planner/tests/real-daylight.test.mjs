@@ -49,10 +49,12 @@ export async function brighterByWindows() {
       cls.push(0.2126 * px[k] + 0.7152 * px[k + 1] + 0.0722 * px[k + 2]);
     }
     const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
-    return { near: mean(near), far: mean(far), nNear: near.length, nFar: far.length };
+    return { near: mean(near), far: mean(far), nNear: near.length, nFar: far.length, blown: near.filter(v => v >= 250).length / near.length };
   });
   assert(r.nNear >= 30 && r.nFar >= 30, 'enough visible floor samples: ' + JSON.stringify(r));
   assert(r.near >= r.far * 1.1, `floor by the window is ≥ 10% brighter: ${JSON.stringify(r)}`);
+  // calm daylight: the floor by the window is not blown out to white
+  assert(r.blown <= 0.02, `≤ 2% of the floor by the window is near-white (luma ≥ 250): ${JSON.stringify(r)}`);
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
@@ -117,5 +119,28 @@ export async function idleStaysIdleWithDaylight() {
   assert.equal(await idleRenders(), 0, 'walking, standing still: no renders');
   await page.click('#walkBtn'); await settle(page, 800); await rebuilt(page); await settle(page, 400);
   assert.equal(await idleRenders(), 0, 'after walking: no renders');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 5. Every floor with an exterior window gets a light patch per exterior window while walking, the
+//    lower ground included; internal windows (between two rooms: first floor gap 6, third floor gap 2)
+//    let no daylight in.
+export async function patchesOnEveryFloor() {
+  const { page, errors } = await open();
+  await walking(page);
+  const INTERNAL = { 2: [6], 4: [2] };
+  const n = await page.evaluate(() => planner.plan.length);
+  for (let f = 0; f < n; f++) {
+    await page.evaluate(f => { planner.state.view.floor = f; planner.renderAll(); planner.v3.dirtyBuild = true; planner.v3.needRender = true; }, f);
+    await rebuilt(page);
+    const r = await page.evaluate(f => {
+      let verts = 0; planner.v3.building.traverse(o => { if (o.material && o.material.name === 'day_patch') verts += o.geometry.attributes.position.count; });
+      const wins = planner.plan[f].gaps.map((g, i) => [g, i]).filter(([g]) => g[4] === 1).map(([, i]) => i);
+      return { patches: verts / 12, wins };   // a patch is 4 triangles (both windings)
+    }, f);
+    const exterior = r.wins.filter(i => !(INTERNAL[f] || []).includes(i)).length;
+    assert(exterior >= 1, `floor ${f} has an exterior window`);
+    assert.equal(r.patches, exterior, `floor ${f}: one patch per exterior window`);
+  }
   assert.equal(errors.join('\n'), '', 'page errors');
 }
