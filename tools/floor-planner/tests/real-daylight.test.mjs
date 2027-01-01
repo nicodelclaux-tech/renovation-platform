@@ -16,7 +16,8 @@ async function walking(page) {
 }
 
 // 1. In a fixed walk view up the ground floor's reception room towards its front window, the floor
-//    within 1 m of a window is at least 10% brighter than the floor 3 m or more from every window.
+//    within 1 m of a window is at least 10% brighter than the floor 3 m or more from every window,
+//    and no more than 2% of the visible floor is near-white.
 export async function brighterByWindows() {
   const { page, errors } = await open();
   assert.equal(await page.evaluate(() => planner.state.view.floor), 1, 'ground floor');
@@ -33,11 +34,15 @@ export async function brighterByWindows() {
     // windows as floor segments along their long side (plan cm)
     const wins = F.gaps.filter(w => w[4]).map(([x, y, w, h]) => w >= h ? [x, y + h / 2, x + w, y + h / 2] : [x + w / 2, y, x + w / 2, y + h]);
     const segDist = (x, y, [ax, ay, bx, by]) => { const dx = bx - ax, dy = by - ay, t = Math.max(0, Math.min(1, ((x - ax) * dx + (y - ay) * dy) / (dx * dx + dy * dy))); return Math.hypot(x - ax - t * dx, y - ay - t * dy); };
-    const ray = new THREE.Raycaster(), near = [], far = [];
-    const xs = room.filter((_, i) => i % 2 === 0), ys = room.filter((_, i) => i % 2);
+    const inPoly = (x, y, f) => { let c = false; for (let i = 0, j = f.length - 2; i < f.length; j = i, i += 2) if ((f[i + 1] > y) !== (f[j + 1] > y) && x < (f[j] - f[i]) * (y - f[i + 1]) / (f[j + 1] - f[i + 1]) + f[i]) c = !c; return c; };
+    const ray = new THREE.Raycaster(), near = [], far = [], all = [];
+    // every indoor floor area of the ground floor; near / far classes only in the reception room
+    const indoor = F.areas.filter(a => a.k !== 'outdoor').map(a => a.p), pts = indoor.flat();
+    const xs = pts.filter((_, i) => i % 2 === 0), ys = pts.filter((_, i) => i % 2);
     for (let y = Math.min(...ys); y <= Math.max(...ys); y += 8) for (let x = Math.min(...xs); x <= Math.max(...xs); x += 8) {
+      if (!indoor.some(a => inPoly(x, y, a))) continue;
       const d = Math.min(...wins.map(s => segDist(x, y, s)));
-      const cls = d <= 100 ? near : d >= 300 ? far : null; if (!cls) continue;
+      const cls = !inPoly(x, y, room) ? null : d <= 100 ? near : d >= 300 ? far : null;
       const p = new THREE.Vector3((o[0] + x) / 100, 0, (o[1] + y) / 100), s = p.clone().project(V.camera);
       if (Math.abs(s.x) > 0.98 || Math.abs(s.y) > 0.98 || s.z > 1) continue;
       // only floor the camera sees (no piece, rug or wall in the way)
@@ -46,15 +51,47 @@ export async function brighterByWindows() {
       const hit = ray.intersectObjects([V.building, V.furniture], true).find(h => !h.object.userData.contact);
       if (!hit || Math.abs(hit.distance - dist) > 0.05) continue;
       const sx = Math.round((s.x + 1) / 2 * W), sy = Math.round((1 - s.y) / 2 * H), k = (sy * W + sx) * 4;
-      cls.push(0.2126 * px[k] + 0.7152 * px[k + 1] + 0.0722 * px[k + 2]);
+      const l = 0.2126 * px[k] + 0.7152 * px[k + 1] + 0.0722 * px[k + 2];
+      all.push(l); if (cls) cls.push(l);
     }
     const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
-    return { near: mean(near), far: mean(far), nNear: near.length, nFar: far.length, blown: near.filter(v => v >= 250).length / near.length };
+    return { near: mean(near), far: mean(far), nNear: near.length, nFar: far.length, nAll: all.length, blown: all.filter(v => v >= 250).length / all.length };
   });
   assert(r.nNear >= 30 && r.nFar >= 30, 'enough visible floor samples: ' + JSON.stringify(r));
   assert(r.near >= r.far * 1.1, `floor by the window is ≥ 10% brighter: ${JSON.stringify(r)}`);
-  // calm daylight: the floor by the window is not blown out to white
-  assert(r.blown <= 0.02, `≤ 2% of the floor by the window is near-white (luma ≥ 250): ${JSON.stringify(r)}`);
+  // calm daylight: no visible floor is blown out to white
+  assert(r.blown <= 0.02, `≤ 2% of the visible floor is near-white (luma ≥ 250): ${JSON.stringify(r)}`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 1b. The patch alone (spot lights hidden) is brightest at the window and fades into the room: it adds
+//     more light 20 cm from the front window's wall face than 180 cm out.
+export async function patchFadesIntoRoom() {
+  const { page, errors } = await open();
+  await walking(page);
+  const r = await page.evaluate(() => {
+    const V = planner.v3, F = planner.plan[1], o = F.origin;
+    V.wp = { x: 149, y: 700 }; V.yaw = 0; V.pitch = -0.35; V.eye = 1.6; V.placeWalker();
+    V.scene.traverse(x => { if (x.isSpotLight) x.visible = false; });
+    let patch = null; V.building.traverse(x => { if (x.material && x.material.name === 'day_patch') patch = x; });
+    const face = F.gaps[1][1] + F.gaps[1][3];   // the front window's inner wall face (plan y, cm)
+    const lumaAt = ys => {
+      V.camera.updateMatrixWorld(); V.renderer.render(V.scene, V.camera);
+      const el = V.renderer.domElement, c = document.createElement('canvas'); c.width = el.width; c.height = el.height;
+      const g = c.getContext('2d'); g.drawImage(el, 0, 0);
+      return ys.map(y => {
+        const s = new THREE.Vector3((o[0] + 149) / 100, 0, (o[1] + face + y) / 100).project(V.camera);
+        const d = g.getImageData(Math.round((s.x + 1) / 2 * el.width), Math.round((1 - s.y) / 2 * el.height), 1, 1).data;
+        return 0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2];
+      });
+    };
+    const on = lumaAt([20, 180]); patch.visible = false; const off = lumaAt([20, 180]); patch.visible = true;
+    V.scene.traverse(x => { if (x.isSpotLight) x.visible = true; }); V.needRender = true;
+    return { gap: F.gaps[1], added20: on[0] - off[0], added180: on[1] - off[1] };
+  });
+  assert(r.gap[4] === 1 && r.gap[0] === 125 && r.gap[1] === 290, 'gap 1 is the front window: ' + JSON.stringify(r.gap));
+  assert(r.added20 > 5, `the patch lights the floor by the window: ${JSON.stringify(r)}`);
+  assert(r.added20 > r.added180, `the patch is brighter at 20 cm than at 180 cm: ${JSON.stringify(r)}`);
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 

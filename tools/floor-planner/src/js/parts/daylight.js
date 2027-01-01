@@ -7,8 +7,8 @@
  *  - a slight exposure lift and a warmer sun, put back on the rebuild after walking ends. */
 const DAY_CFG = {
   lights: 4, reaim: 0.5,
-  patch: { len: 2.4, margin: 0.2, spread: 0.7, lift: 0.004, opacity: 0.28, color: 0xfff0d8 },
-  spot: { color: 0xfff1de, intensity: 5, distance: 4, angle: 1.2, penumbra: 1, decay: 1, reach: 1.2 },
+  patch: { len: 2.4, margin: 0.2, spread: 0.7, lift: 0.004, opacity: 0.16, color: 0xfff0d8 },
+  spot: { color: 0xfff1de, intensity: 2.2, distance: 4, angle: 1.2, penumbra: 1, decay: 1, reach: 1.2 },
   exposure: 1.05, sun: 0xffecd6,
 };
 /* A window's sill top and head (m above the floor) when the windows lane's windowInfo is absent. */
@@ -73,7 +73,7 @@ function day_patchMaterial() {
     const k = (j * N + i) * 4; img.data[k] = img.data[k + 1] = img.data[k + 2] = 255; img.data[k + 3] = Math.round(a * 255);
   }
   g.putImageData(img, 0, 0);
-  const t = new THREE.CanvasTexture(c);
+  const t = new THREE.CanvasTexture(c); t.flipY = false;   // canvas row 0 is uv v = 0, the window end
   const m = new THREE.MeshBasicMaterial({ map: t, color: DAY_CFG.patch.color, transparent: true, opacity: DAY_CFG.patch.opacity, blending: THREE.AdditiveBlending,
     depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   m.name = 'day_patch';
