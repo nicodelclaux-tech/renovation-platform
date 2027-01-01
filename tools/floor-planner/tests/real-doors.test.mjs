@@ -107,26 +107,30 @@ export async function jambsOnWallFace() {
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
-// 1c. Each head piece sits on the face beneath it along its whole length: its back is within about
-//     1 cm of the raster's wall face (beside the opening) or the lintel's face (over it, the gap's
-//     half-depth), sampled every 2 cm.
+// 1c. Each head piece sits on the face beneath it along its length: its back is within about 1 cm of
+//     the raster's wall face beside the opening, and of the lintel's face over it (the gap's half-depth,
+//     or the rastered wall's face where that is thicker), sampled every 2 cm; the 3 cm at a piece's
+//     ends may cover a sliver of another face. Where two touching pieces step by more than 2 cm, a
+//     return covers the step.
 export async function headsOnWallFace() {
   const { page, errors } = await open();
   const r = await doorParts(page);
   let n = 0;
   for (let fi = 0; fi < r.floors.length; fi++) {
-    const heads = r.floors[fi].filter(p => p.piece === 'head');
+    const heads = r.floors[fi].filter(p => p.piece === 'head'), returns = r.floors[fi].filter(p => p.piece === 'return');
+    for (const p of heads) assert(p.size[0] >= 0.03 - 1e-9 || !r.floors[fi].some(q => q !== p && q.piece === 'head' && q.i === p.i && q.face === p.face), `floor ${fi} gap ${p.i}: no head sliver under 3 cm (${(p.size[0] * 100).toFixed(1)} cm)`);
     const bad = await page.evaluate(([fi, heads, ops]) => {
       const F = planner.plan[fi], o0 = F.origin, out = [];
       for (const p of heads) {
-        const o = ops.find(o => o.i === p.i), [gx, gy, gw, gh] = F.gaps[o.i], cx = gx + gw / 2, cy = gy + gh / 2, hd = o.depth * 50;
+        const o = ops.find(o => o.i === p.i), [gx, gy, gw, gh] = F.gaps[o.i], cx = gx + gw / 2, cy = gy + gh / 2, hd = o.depth * 50, hw = o.clear / 2;
         const ax = o.along === 'x', xs = p.pts.map(q => q[0] * 100 - o0[0]), ys = p.pts.map(q => q[2] * 100 - o0[1]);
         const along = ax ? xs.map(x => x - cx) : ys.map(y => y - cy), across = ax ? ys.map(y => (y - cy) * p.face) : xs.map(x => (x - cx) * p.face);
         const back = Math.min(...across), u0 = Math.min(...along), u1 = Math.max(...along);
         const cellAt = (a, b) => planner.v3.cell(fi, ax ? cx + a : cx + p.face * b, ax ? cy + p.face * b : cy + a);
-        for (let a = u0 + 0.5; a <= u1 - 0.5; a += 2) {
+        for (let a = u0 + 3; a <= u1 - 3; a += 2) {
           let face = hd;
           if (cellAt(a, 0) === 4) { face = 0; while (face < 60 && cellAt(a, face + 0.25) === 4) face += 0.5; }
+          if (Math.abs(a) <= hw) face = Math.max(face, hd);
           if (Math.abs(back - face) > 1.01) { out.push(`gap ${p.i} face ${p.face} at ${a.toFixed(1)}: back ${back.toFixed(1)}, face ${face}`); break; }
         }
       }
@@ -134,6 +138,21 @@ export async function headsOnWallFace() {
     }, [fi, heads, r.ops[fi]]);
     n += heads.length;
     assert.equal(bad.length, 0, `floor ${fi}: heads off the wall: ${bad.join('; ')}`);
+    // steps over 2 cm between touching pieces of one head have a return there
+    const o0 = await page.evaluate(fi => planner.plan[fi].origin, fi);
+    const span = (p, o) => { const k = o.along === 'x' ? 0 : 2, m = o.along === 'x' ? 2 : 0, c = o.along === 'x' ? o.x : o.z, d = o.along === 'x' ? o.z : o.x;
+      const u = p.pts.map(q => (q[k] - c) * 100), v = p.pts.map(q => (q[m] - d) * 100 * p.face);
+      return { u0: Math.min(...u), u1: Math.max(...u), back: Math.min(...v) }; };
+    for (const o of r.ops[fi]) for (const face of [1, -1]) {
+      const hs = heads.filter(p => p.i === o.i && p.face === face).map(p => span(p, o)).sort((p, q) => p.u0 - q.u0);
+      const rs = returns.filter(p => p.i === o.i && p.face === face).map(p => span(p, o));
+      for (let k = 1; k < hs.length; k++) {
+        const p = hs[k - 1], q = hs[k];
+        if (Math.abs(p.u1 - q.u0) > 0.01 || Math.abs(p.back - q.back) <= 2.05) continue;
+        assert(rs.some(x => x.u0 <= p.u1 + 0.01 && x.u1 >= p.u1 - 0.01 && x.u1 - x.u0 <= 2.01), `floor ${fi} gap ${o.i} face ${face}: a return at the step at ${p.u1.toFixed(1)} cm`);
+      }
+    }
+    assert(o0, 'origin');
   }
   assert(n >= 30, `heads found (${n})`);
   assert.equal(errors.join('\n'), '', 'page errors');

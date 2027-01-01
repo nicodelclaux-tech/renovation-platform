@@ -5,7 +5,7 @@
  * (walk.js), and the leaf stands just outside the opening, against the wall face, so it never sits
  * in the doorway. In cutaway there are no leaves and the architraves stop at the cut (1.1 m).
  * Architraves sit on the rastered wall's real face, which can be further out than the gap's depth.
- * Each mesh carries userData.door = { i: gap index, role: 'leaf' | 'architrave', piece: 'jamb' | 'head',
+ * Each mesh carries userData.door = { i: gap index, role: 'leaf' | 'architrave', piece: 'jamb' | 'head' | 'return',
  * face, e } (merging drops it; it is there for the checks, which call build() directly). */
 {
   const LEAF_T = 0.04, LEAF_H = 2.0, LEAF_GAP = 0.01, OPEN = 85 * Math.PI / 180;
@@ -105,17 +105,43 @@
   };
 
   /* The head over u = a0…a1 (cm) on face `face`, split where the wall face under it steps, so every
-   * piece sits on the face beneath it: the raster's wall face beside the opening, the lintel's (the
-   * gap's half-depth) over it. Nothing over a crossing wall (no face within FACE_MAX). */
+   * piece sits on the face beneath it: beside the opening the raster's wall face; over the opening
+   * (split exactly at ±hw) the lintel's face, which is the gap's half-depth unless the rastered wall is
+   * thicker. Nothing over a crossing wall (no face within FACE_MAX). Pieces under 3 cm join their
+   * neighbour, and a step of more than 2 cm between two pieces gets a return across it. */
   const head = (ctx, f, o, face, a0, a1) => {
-    const runs = [];
-    for (let a = a0; a < a1 - 1e-6; a += 1) {
-      const mid = Math.min(a + 0.5, a1), w = cell(ctx.fi, ...at(f, mid, 0)) === 4 ? faceAcross(ctx.fi, f, mid, face) : f.hd;
-      const last = runs[runs.length - 1], b = Math.min(a + 1, a1);
-      if (w !== null && last && last.w !== null && Math.abs(last.w - w) <= 0.5 && last.b === a) last.b = b;
+    const faceUnder = mid => {
+      const w = cell(ctx.fi, ...at(f, mid, 0)) === 4 ? faceAcross(ctx.fi, f, mid, face) : f.hd;
+      return Math.abs(mid) <= f.hw ? Math.max(f.hd, w ?? f.hd) : w;
+    };
+    // 1 cm samples within each stretch (beside, over, beside), joined while the face stays within 0.5 cm
+    let runs = [];
+    const cuts = [a0, ...[-f.hw, f.hw].filter(c => c > a0 && c < a1), a1];
+    for (let k = 1; k < cuts.length; k++) for (let a = cuts[k - 1]; a < cuts[k] - 1e-6; a += 1) {
+      const b = Math.min(a + 1, cuts[k]), w = faceUnder((a + b) / 2), last = runs[runs.length - 1];
+      if (w !== null && last && last.w !== null && Math.abs(last.w - w) <= 0.5 && Math.abs(last.b - a) < 1e-6) last.b = b;
       else runs.push({ a, b, w });
     }
-    return runs.filter(r => r.w !== null).map(r => box(ctx, f, (r.a + r.b) / 2, face * (r.w + ARCH_T * 50), HEAD, HEAD + ARCH_W, (r.b - r.a) / 100, ARCH_T, ctx.wallMats[1], { i: o.i, role: 'architrave', piece: 'head', face }));
+    // slivers join the touching neighbour nearer their face (the narrowest first, until none is left)
+    for (;;) {
+      const touching = (p, q) => q && q.w !== null && (Math.abs(q.b - p.a) < 1e-6 || Math.abs(q.a - p.b) < 1e-6);
+      const k = runs.reduce((best, r, j) => r.w !== null && r.b - r.a < 3 && [runs[j - 1], runs[j + 1]].some(q => touching(r, q)) && (best < 0 || r.b - r.a < runs[best].b - runs[best].a) ? j : best, -1);
+      if (k < 0) break;
+      const r = runs[k], q = [runs[k - 1], runs[k + 1]].filter(q => touching(r, q)).sort((p, q) => Math.abs(p.w - r.w) - Math.abs(q.w - r.w))[0];
+      q.a = Math.min(q.a, r.a); q.b = Math.max(q.b, r.b); runs.splice(k, 1);
+    }
+    runs = runs.filter(r => r.w !== null);
+    const data = piece => ({ i: o.i, role: 'architrave', piece, face });
+    const out = runs.map(r => box(ctx, f, (r.a + r.b) / 2, face * (r.w + ARCH_T * 50), HEAD, HEAD + ARCH_W, (r.b - r.a) / 100, ARCH_T, ctx.wallMats[1], data('head')));
+    // returns: across the wall's side between two touching pieces, on the shallower piece's side
+    for (let k = 1; k < runs.length; k++) {
+      const p = runs[k - 1], q = runs[k];
+      if (Math.abs(p.b - q.a) > 1e-6 || Math.abs(p.w - q.w) <= 2) continue;
+      const lo = Math.min(p.w, q.w), hi = Math.max(p.w, q.w) + ARCH_T * 100, t = ARCH_T * 100;
+      const a = p.w < q.w ? p.b - t / 2 : q.a + t / 2;
+      out.push(box(ctx, f, a, face * (lo + hi) / 2, HEAD, HEAD + ARCH_W, ARCH_T, (hi - lo) / 100, ctx.wallMats[1], data('return')));
+    }
+    return out;
   };
 
   const leaf = (ctx, f, o) => {
