@@ -6396,6 +6396,8 @@ function loop3d(t) {
     if (Math.abs(near - V3.camera.near) > 0.005) { V3.camera.near = near; V3.camera.updateProjectionMatrix(); V3.needRender = true; }
   }
   if (V3.moved) { moving = true; V3.moved = false; }
+  // lighting hooks (parts/daylight.js) run only while walking; true asks for a render
+  if (V3.walk) for (const h of LIGHTING_HOOKS) if (h.frame && h.frame(V3)) V3.needRender = true;
   // the selection card keeps clear of the plan's walker marker once the walker stops
   if (!moving && V3.wasMoving && V3.walk) placeCard();
   V3.wasMoving = moving;
@@ -6413,6 +6415,35 @@ function sync3d() { if (V3.dirtyBuild) buildBuilding(); if (V3.dirtyFurn) buildF
 /* Geometry is per mesh; materials are shared through the caches and disposed when those are cleared. */
 function disposeGroup(g) { g.traverse(o => { if (o.geometry) o.geometry.dispose(); }); g.clear(); }
 
+/* ---------- building parts: the seam the 3D realism lanes (src/js/parts/*.js) build on ----------
+ * BUILDING_PARTS   { name, build(ctx) → THREE.Object3D[] }, called by floorGroup after the walls and
+ *                  openings. Returned Meshes are merged by mergeByMaterial (so they need position,
+ *                  normal and uv attributes; use mat()/MATS materials); any other object (a light, a
+ *                  group) is added to the floor group unmerged.
+ *   ctx = { fi, F, cutaway, walking, export, light, wallH (m), wallMats, mat, toWorldXZ }
+ *         walking is V3.walk && !export; export is true only from exportScene.
+ * FURNITURE_OVERRIDES[shape]   replaces BUILD[shape] in pieceGroup, same signature (g, w, d, h, color, extra, it).
+ * LIGHTING_HOOKS   { name, frame?(V3) → bool }, called from loop3d only while walking; true → render. */
+const BUILDING_PARTS = [];
+const FURNITURE_OVERRIDES = {};
+const LIGHTING_HOOKS = [];
+/* The wall gaps of floor fi in world metres at floor level, classified by the door rule on the clear
+ * width (the larger of the gap's w and h, cm): a window is always 'window'; otherwise under 60 cm
+ * 'narrow', 60–100 cm 'door' (leaf and architraves), over 100 cm 'wide' (architraves only).
+ * { i: gap index, kind, x, z: centre, along: 'x' | 'z' (the opening's long side), width, depth (m), clear (cm) }.
+ * Pure; cached per floor (the plan never changes). */
+const OPENINGS = new Map();
+function openings(fi) {
+  if (OPENINGS.has(fi)) return OPENINGS.get(fi);
+  const out = PLAN[fi].gaps.map(([gx, gy, gw, gh, win], i) => {
+    const [x, z] = toWorldXZ(fi, gx + gw / 2, gy + gh / 2), clear = Math.max(gw, gh);
+    const kind = win ? 'window' : clear < 60 ? 'narrow' : clear <= 100 ? 'door' : 'wide';
+    return { i, kind, x, z, along: gw >= gh ? 'x' : 'z', width: clear / 100, depth: Math.min(gw, gh) / 100, clear };
+  });
+  OPENINGS.set(fi, out);
+  return out;
+}
+
 /* ---------- building ---------- */
 function buildBuilding() {
   V3.dirtyBuild = false;
@@ -6425,9 +6456,10 @@ function buildBuilding() {
   V3.renderer.shadowMap.needsUpdate = true; V3.walked = 0;
   V3.needRender = true;
 }
-/* One floor's slab, finishes, joinery, walls and openings, at floor level 0, merged into one mesh per
- * material (see mergeByMaterial). `light` ignores the UI theme (exports always use the light palette). */
-function floorGroup(fi, cutaway, light) {
+/* One floor's slab, finishes, joinery, walls, openings and building parts, at floor level 0, merged into
+ * one mesh per material (see mergeByMaterial). `light` ignores the UI theme (exports always use the light
+ * palette); `exporting` is set by exportScene only. */
+function floorGroup(fi, cutaway, light, exporting = false) {
   const FM = floorMats();
   const F = PLAN[fi], grp = new THREE.Group();
   const wallH = cutaway ? 1.1 : F.ceil / 100;
@@ -6470,7 +6502,13 @@ function floorGroup(fi, cutaway, light) {
       if (!cutaway) { const thin = W < D ? [0.02, D] : [W, 0.02]; const gl = new THREE.Mesh(new THREE.BoxGeometry(thin[0], 1.25, thin[1]), mat('#a9cbe0', { transparent: true, opacity: 0.32, roughness: 0.05, metalness: 0.1 })); gl.position.set(cx, 0.85 + 0.625, cz); grp.add(gl); }
     }
   }
-  return mergeByMaterial(grp);
+  // building parts: meshes merge with the rest, anything else (lights) is kept as it is
+  const ctx = { fi, F, cutaway: !!cutaway, walking: V3.walk && !exporting, export: !!exporting, light: !!light, wallH, wallMats, mat, toWorldXZ };
+  const loose = [];
+  for (const part of BUILDING_PARTS) for (const o of part.build(ctx) || []) { if (o.isMesh) grp.add(o); else loose.push(o); }
+  const out = mergeByMaterial(grp);
+  for (const o of loose) out.add(o);
+  return out;
 }
 /* The building is static, so a floor's meshes become one mesh per material and shadow setting: a
  * handful of draw calls instead of one or two per wall, area and fixture. Each mesh's transform is
@@ -6764,7 +6802,7 @@ function pieceBox(g, box = new THREE.Box3()) {
  * version of their colour). `contact` adds the contact shadow (on screen; not in the GLB). */
 function pieceGroup(it, y0, contact = true) {
   const D = def(it.ref), g = new THREE.Group(), rug = isRug(it);
-  (BUILD[D.shape] || BUILD.cabinet)(g, it.w / 100, it.d / 100, (it.h || D.h) / 100, rug ? muted3d(D.color) : tone3d(D.color), D.extra, it);
+  (FURNITURE_OVERRIDES[D.shape] || BUILD[D.shape] || BUILD.cabinet)(g, it.w / 100, it.d / 100, (it.h || D.h) / 100, rug ? muted3d(D.color) : tone3d(D.color), D.extra, it);
   if (contact && !rug && D.shape !== 'zone') contactShadow(g, it.w / 100, it.d / 100);
   const [X, Z] = toWorldXZ(it.f, it.x, it.y);
   g.position.set(X, y0 + (isRug(it) ? 0.001 : 0.003), Z);
@@ -7109,7 +7147,7 @@ function exportScene() {
   const root = new THREE.Group(); root.name = 'House';
   PLAN.forEach((F, fi) => {
     const fl = new THREE.Group(); fl.name = F.name + ' floor'; fl.position.y = ELEV[fi];
-    const b = floorGroup(fi, false, true); b.name = 'Building'; fl.add(b);
+    const b = floorGroup(fi, false, true, true); b.name = 'Building'; fl.add(b);
     const fu = new THREE.Group(); fu.name = 'Furniture';
     for (const it of layout().items) if (it.f === fi) fu.add(pieceGroup(it, 0, false));
     fl.add(fu); root.add(fl);
@@ -7119,7 +7157,26 @@ function exportScene() {
 function disposeExport(root) { disposeGroup(root); }
 
 // handles for automated checks
-Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RUG_TEX.size, roomViewpoint, roomList, walkable, floorWalk, walkRoute, nearestStand, openStart, placeWalker, WALK, cell, tone3d, neutral3d, muted3d, EYE, floorElev, isRug });
+Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RUG_TEX.size, roomViewpoint, roomList, walkable, floorWalk, walkRoute, nearestStand, openStart, placeWalker, WALK, cell, tone3d, neutral3d, muted3d, EYE, floorElev, isRug,
+  openings, parts: BUILDING_PARTS, furnitureOverrides: FURNITURE_OVERRIDES, lightingHooks: LIGHTING_HOOKS });
+
+// ---- parts/ceilings.js
+// parts/ceilings.js — Lane 1: ceilings and cornices while walking; registers into the seam in view3d.js.
+
+// ---- parts/windows.js
+// parts/windows.js — Lane 2: window frames, glazing bars and glass; registers into the seam in view3d.js.
+
+// ---- parts/doors.js
+// parts/doors.js — Lane 3: door leaves and architraves; registers into the seam in view3d.js.
+
+// ---- parts/skirting.js
+// parts/skirting.js — Lane 4: skirting boards and wall edges; registers into the seam in view3d.js.
+
+// ---- parts/furniture.js
+// parts/furniture.js — Lane 5: softer furniture (FURNITURE_OVERRIDES); registers into the seam in view3d.js.
+
+// ---- parts/daylight.js
+// parts/daylight.js — Lane 6: daylight (LIGHTING_HOOKS); registers into the seam in view3d.js.
 
 // ---- export.js
 /* ---------------------------------------------------------------------------
