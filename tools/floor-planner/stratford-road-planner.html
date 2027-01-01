@@ -7191,8 +7191,9 @@ Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RU
    * opening's centre line: from the gap's half-depth, out while the raster is wall (the rastered wall can
    * be thicker than the gap) or back in to the wall (it can be thinner). null past FACE_MAX beyond the
    * gap (a crossing wall, not a face). */
-  const faceAt = (fi, f, e, s) => {
-    const a = e * (f.hw + ARCH_W * 50);
+  const faceAt = (fi, f, e, s) => faceAcross(fi, f, e * (f.hw + ARCH_W * 50), s);
+  /* The same at any point a (cm) along the opening's axis. */
+  const faceAcross = (fi, f, a, s) => {
     const wall = b => cell(fi, ...at(f, a, s * b)) === 4;
     let b = f.hd;
     // a wall thinner than the gap: come back in to its face
@@ -7216,7 +7217,7 @@ Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RU
   /* The leaf's corners in plan cm for hinge end e on face s: it swings by OPEN from closed (across the
    * opening towards -e) into the room from the wall face there, its thickness within the opening's width. */
   const leafPlan = (fi, f, e, s) => {
-    const L = f.hw * 2, du = -e * Math.cos(OPEN), dn = s * Math.sin(OPEN), pu = -e * Math.sin(OPEN), pn = s * Math.cos(OPEN), t = LEAF_T * 100;
+    const L = f.hw * 2, du = -e * Math.cos(OPEN), dn = s * Math.sin(OPEN), pu = -e * Math.sin(OPEN), pn = -s * Math.cos(OPEN), t = LEAF_T * 100;
     // on the wall face where the wall is thicker than the gap; never inside the gap's clear rectangle
     const h0 = [e * f.hw, s * (Math.max(faceAt(fi, f, e, s) ?? f.hd, f.hd) + 0.5)];
     return { h0, du, dn, pu, pn, L, t, pts: [[0, 0], [L, 0], [L, t], [0, t]].map(([a, b]) => [h0[0] + du * a + pu * b, h0[1] + dn * a + pn * b]) };
@@ -7264,13 +7265,26 @@ Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RU
         jambs.push({ e, w });
         out.push(box(ctx, f, e * (f.hw + ARCH_W * 50), face * (w + ARCH_T * 50), 0, top, ARCH_W, ARCH_T, ctx.wallMats[1], { i: o.i, role: 'architrave', piece: 'jamb', face, e }));
       }
-      // the head spans the jambs drawn (or the opening's edge where one is missing), proud of both
+      // the head spans the jambs drawn (or the opening's edge where one is missing)
       if (!jambs.length || !lintel || ctx.cutaway || HEAD + ARCH_W > ctx.wallH) continue;
       const end = e => jambs.some(j => j.e === e) ? e * (f.hw + ARCH_W * 100) : e * f.hw;
-      const a0 = end(-1), a1 = end(1), w = Math.max(...jambs.map(j => j.w));
-      out.push(box(ctx, f, (a0 + a1) / 2, face * (w + ARCH_T * 50), HEAD, HEAD + ARCH_W, (a1 - a0) / 100, ARCH_T, ctx.wallMats[1], { i: o.i, role: 'architrave', piece: 'head', face }));
+      out.push(...head(ctx, f, o, face, end(-1), end(1)));
     }
     return out;
+  };
+
+  /* The head over u = a0…a1 (cm) on face `face`, split where the wall face under it steps, so every
+   * piece sits on the face beneath it: the raster's wall face beside the opening, the lintel's (the
+   * gap's half-depth) over it. Nothing over a crossing wall (no face within FACE_MAX). */
+  const head = (ctx, f, o, face, a0, a1) => {
+    const runs = [];
+    for (let a = a0; a < a1 - 1e-6; a += 1) {
+      const mid = Math.min(a + 0.5, a1), w = cell(ctx.fi, ...at(f, mid, 0)) === 4 ? faceAcross(ctx.fi, f, mid, face) : f.hd;
+      const last = runs[runs.length - 1], b = Math.min(a + 1, a1);
+      if (w !== null && last && last.w !== null && Math.abs(last.w - w) <= 0.5 && last.b === a) last.b = b;
+      else runs.push({ a, b, w });
+    }
+    return runs.filter(r => r.w !== null).map(r => box(ctx, f, (r.a + r.b) / 2, face * (r.w + ARCH_T * 50), HEAD, HEAD + ARCH_W, (r.b - r.a) / 100, ARCH_T, ctx.wallMats[1], { i: o.i, role: 'architrave', piece: 'head', face }));
   };
 
   const leaf = (ctx, f, o) => {

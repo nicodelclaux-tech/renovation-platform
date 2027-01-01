@@ -107,6 +107,38 @@ export async function jambsOnWallFace() {
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
+// 1c. Each head piece sits on the face beneath it along its whole length: its back is within about
+//     1 cm of the raster's wall face (beside the opening) or the lintel's face (over it, the gap's
+//     half-depth), sampled every 2 cm.
+export async function headsOnWallFace() {
+  const { page, errors } = await open();
+  const r = await doorParts(page);
+  let n = 0;
+  for (let fi = 0; fi < r.floors.length; fi++) {
+    const heads = r.floors[fi].filter(p => p.piece === 'head');
+    const bad = await page.evaluate(([fi, heads, ops]) => {
+      const F = planner.plan[fi], o0 = F.origin, out = [];
+      for (const p of heads) {
+        const o = ops.find(o => o.i === p.i), [gx, gy, gw, gh] = F.gaps[o.i], cx = gx + gw / 2, cy = gy + gh / 2, hd = o.depth * 50;
+        const ax = o.along === 'x', xs = p.pts.map(q => q[0] * 100 - o0[0]), ys = p.pts.map(q => q[2] * 100 - o0[1]);
+        const along = ax ? xs.map(x => x - cx) : ys.map(y => y - cy), across = ax ? ys.map(y => (y - cy) * p.face) : xs.map(x => (x - cx) * p.face);
+        const back = Math.min(...across), u0 = Math.min(...along), u1 = Math.max(...along);
+        const cellAt = (a, b) => planner.v3.cell(fi, ax ? cx + a : cx + p.face * b, ax ? cy + p.face * b : cy + a);
+        for (let a = u0 + 0.5; a <= u1 - 0.5; a += 2) {
+          let face = hd;
+          if (cellAt(a, 0) === 4) { face = 0; while (face < 60 && cellAt(a, face + 0.25) === 4) face += 0.5; }
+          if (Math.abs(back - face) > 1.01) { out.push(`gap ${p.i} face ${p.face} at ${a.toFixed(1)}: back ${back.toFixed(1)}, face ${face}`); break; }
+        }
+      }
+      return out;
+    }, [fi, heads, r.ops[fi]]);
+    n += heads.length;
+    assert.equal(bad.length, 0, `floor ${fi}: heads off the wall: ${bad.join('; ')}`);
+  }
+  assert(n >= 30, `heads found (${n})`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
 // 2. Each leaf is 4 cm thick, about 2.0 m tall and at 80–90° to its opening, standing outside the
 //    opening's clear rectangle and not through a wall.
 export async function leafOpenAgainstWall() {
