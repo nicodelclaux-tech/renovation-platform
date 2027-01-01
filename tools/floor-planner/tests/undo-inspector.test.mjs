@@ -1,7 +1,7 @@
 // Undo/redo and inspector correctness: edits land on the right piece, first clicks register,
 // note edits are undoable, nudges survive a quick undo, selection is pruned,
 // cancelled gestures roll back, and 3D clicks on another floor switch floors properly.
-import { open, assert, STORE_KEY } from './helpers.mjs';
+import { open, openCardMore, clearPlanPoint, assert, STORE_KEY } from './helpers.mjs';
 
 const item = (id, extra = {}) => ({ id, ref: 'armchair', f: 1, x: 600, y: 600, w: 80, d: 85, h: 80, rot: 0, color: '#8a8f86', status: 'consider', price: '', link: '', notes: '', locked: false, ...extra });
 const seeded = () => ({
@@ -38,16 +38,19 @@ export async function inspectorEditStaysOnItsPiece() {
   await clickItem(page, 'iA');
   assert.equal(await page.evaluate(() => [...planner.state.sel].join()), 'iA', 'A selected');
   assert.equal(await page.getAttribute('#inspector', 'data-target'), 'iA', 'inspector bound to A');
+  await openCardMore(page);
   await page.fill('#fNotes', 'Linen');
   await clickItem(page, 'iB');
   assert.equal((await getItem(page, 'iA')).notes, 'Linen', 'notes went to A');
   assert.equal((await getItem(page, 'iB')).notes, '', 'B untouched');
   assert.equal(await page.evaluate(() => [...planner.state.sel].join()), 'iB', 'B now selected');
 
-  // a rename typed into the panel, then a click on empty canvas
+  // a rename typed into the panel, then a click on empty canvas (the card's More section is
+  // closed first: open, the card is as tall as the pane and would cover A)
+  await page.click('#inspector [data-act="more"]');
   await clickItem(page, 'iA');
   await page.fill('#fName', 'Reading chair');
-  const empty = await toScreen(page, 650, 800);
+  const empty = await clearPlanPoint(page, 650, 800);
   await page.mouse.click(empty.x, empty.y);
   assert.equal((await getItem(page, 'iA')).name, 'Reading chair', 'rename went to A');
   assert.equal((await getItem(page, 'iB')).name, undefined, 'B not renamed');
@@ -59,6 +62,7 @@ export async function firstClickAfterFieldEditRegisters() {
   const { page, errors } = await openSeeded();
   await clickItem(page, 'iA');
   const btn = await page.$('#inspector [data-act="rotR"]');
+  await openCardMore(page);
   await page.fill('#fLink', 'https://example.com/chair');
   await page.click('#inspector [data-act="rotR"]');
   const a = await getItem(page, 'iA');
@@ -144,6 +148,7 @@ export async function quickUndoAfterNudgeUndoesOnlyTheNudge() {
 export async function undoPrunesOffFloorSelection() {
   const { page, errors } = await openSeeded();
   await clickItem(page, 'iA');
+  await openCardMore(page);
   await page.selectOption('#fFloor', '2');
   assert.equal(await page.evaluate(() => planner.state.view.floor), 2, 'followed the piece');
   assert.equal(await page.evaluate(() => [...planner.state.sel].join()), 'iA', 'piece selected on its new floor');
@@ -188,7 +193,7 @@ export async function cancelledGesturesRollBack() {
 
   // a note nudged by less than 3 px stays put
   await page.keyboard.press('n');
-  const p = await toScreen(page, 650, 800);
+  const p = await clearPlanPoint(page, 650, 800);
   await page.mouse.click(p.x, p.y);
   await page.keyboard.press('Escape');
   const n0 = await page.evaluate(() => ({ ...planner.layout().notes.slice(-1)[0] }));
@@ -249,6 +254,7 @@ export async function inspectorEditCommitsBefore3dClick() {
   });
   await page.waitForTimeout(500);
   await clickItem(page, 'iA');
+  await openCardMore(page);
   await page.fill('#fNotes', 'Linen');
   const b = await projectPoint(page, 'iB');
   await page.mouse.click(b.x, b.y); await page.waitForTimeout(200);

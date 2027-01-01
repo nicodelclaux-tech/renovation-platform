@@ -116,6 +116,7 @@ function applyCam() {
   cams[S.view.floor] = { ...cam };
   $('zoomPct').textContent = Math.round(cam.s / fitScale() * 100) + '%';
   drawMinimapView();
+  placeCard();
 }
 function fitScale() { return fitArea().s; }
 /* Where the floor goes at fit: its drawing clears the plan pane's floating chrome (toolbars,
@@ -327,6 +328,7 @@ function renderDynamic() {
 
   renderClearances();
   renderSelectionUI();
+  placeCard();
 }
 
 function renderSelectionUI() {

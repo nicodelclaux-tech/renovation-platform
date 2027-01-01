@@ -124,7 +124,8 @@ const download = async (page, id) => {
 // 3. The 3D snapshot is 1920×1080 and leaves the mode and renderer as they were.
 export async function snapshotKeepsMode() {
   const { page, errors } = await open();
-  assert.equal(await page.evaluate(() => planner.state.view.mode), '2d', 'starts in Plan');
+  await page.click('[data-mode="2d"]'); await settle(page, 300);
+  assert.equal(await page.evaluate(() => planner.state.view.mode), '2d', 'in Plan');
   const shot = await download(page, 'shot');
   assert(/\.png$/.test(shot.name), 'png file: ' + shot.name);
   assert.equal(shot.buf.readUInt32BE(16) + '×' + shot.buf.readUInt32BE(20), '1920×1080', 'snapshot size');

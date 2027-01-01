@@ -2,7 +2,7 @@
 // pins (I-2), and the minor fixes (3D re-frame mid-drag, note edit
 // kept before a library drop, redo of an empty note, theme-free GLB, menus behind dialogs,
 // snapshot restore when rendering fails).
-import { open, assert, STORE_KEY } from './helpers.mjs';
+import { open, openCardMore, clearPlanPoint, assert, STORE_KEY } from './helpers.mjs';
 
 const item = (id, extra = {}) => ({ id, ref: 'armchair', f: 1, x: 600, y: 600, w: 80, d: 85, h: 80, rot: 0, color: '#8a8f86', status: 'consider', price: '', link: '', notes: '', locked: false, ...extra });
 const project = (extra = {}) => ({
@@ -52,6 +52,7 @@ export async function inspectorXYClamped() {
   let { page, errors } = await open({ storage: seed(project()) });
   await page.keyboard.press('2');
   await page.evaluate(() => { planner.state.sel = new Set(['iA']); planner.renderAll(); });
+  await openCardMore(page);
   await page.fill('#fX', '20000'); await page.press('#fX', 'Enter');
   await page.fill('#fY', '-9000'); await page.press('#fY', 'Enter');
   const it = await page.evaluate(() => { const i = planner.layout().items.find(i => i.id === 'iA'); return [i.x, i.y]; });
@@ -169,7 +170,7 @@ export async function redoneEmptyNoteIsCleanedUp() {
   await page.keyboard.type('Temporary');
   await page.locator('#noteText').blur();
   await page.keyboard.press('Escape');
-  const empty = await toScreen(page, 300, 300);
+  let empty = await clearPlanPoint(page, 300, 300);
   await page.mouse.click(empty.x, empty.y);
   await page.keyboard.press('Control+z'); await page.keyboard.press('Control+z');
   assert.equal(await page.evaluate(() => planner.layout().notes.length), 0, 'note undone');
@@ -177,6 +178,7 @@ export async function redoneEmptyNoteIsCleanedUp() {
   const st = await page.evaluate(() => ({ n: planner.layout().notes.map(n => n.text), sel: planner.state.selNote, id: (planner.layout().notes[0] || {}).id }));
   assert.equal(st.n.join('|'), '', 'empty note restored');
   assert.equal(st.sel, st.id, 'restored empty note is selected');
+  empty = await clearPlanPoint(page, 300, 300);
   await page.mouse.click(empty.x, empty.y);
   assert.equal(await page.evaluate(() => planner.layout().notes.length), 0, 'empty note dropped once left');
   assert.equal(errors.join('\n'), '', 'page errors');

@@ -21,7 +21,7 @@ function dropEmptyNote() {
 }
 function renderAll() {
   dropEmptyNote();
-  renderFloors(); renderPlan(); renderInspector(); renderLibrary(); updateHistoryButtons(); updateStatus();
+  renderFloors(); renderPlan(); renderInspector(); renderFloorInfo(); renderLibrary(); updateHistoryButtons(); updateStatus();
   if (V3.ready) { mark3d(false); }
   $('layoutName').textContent = layout().name;
   $('layoutBtn').setAttribute('aria-label', 'Layouts: ' + layout().name); $('layoutBtn').title = 'Layouts: ' + layout().name;
@@ -105,13 +105,47 @@ function afterHistory() {
     S.selNote = empty.id; S.sel.clear(); S.selMeasure = null;
   }
 }
-function setMode(m) {
+/* persist: false when restoring the saved choice at start-up (nothing new to save). */
+function setMode(m, persist = true) {
   S.view.mode = m;
   for (const b of document.querySelectorAll('[data-mode]')) b.setAttribute('aria-pressed', String(b.dataset.mode === m));
-  $('planPane').hidden = m === '3d'; $('pane3d').hidden = m === '2d';
+  $('planPane').hidden = m === '3d'; $('pane3d').hidden = m === '2d'; $('divider').hidden = m !== 'split';
   $('stage').classList.toggle('split', m === 'split');
   show3d(m !== '2d');
   if (m !== '3d') requestAnimationFrame(() => { const r = $('plan').getBoundingClientRect(); svgW = r.width; svgH = r.height; fitView(); });
+  placeCard();
+  if (persist) saveView();
+}
+/* Split view: the plan pane takes `r` of the stage width (25–75%), the 3D pane the rest. Both panes
+ * follow through their ResizeObservers (plan camera and fit, 3D renderer size). */
+function setSplit(r, persist = true) {
+  S.view.split = clamp(Math.round(r * 1000) / 1000, SPLIT_MIN, SPLIT_MAX);
+  const st = $('stage').style, pct = Math.round(S.view.split * 100);
+  st.setProperty('--split-a', S.view.split + 'fr'); st.setProperty('--split-b', (1 - S.view.split) + 'fr');
+  const d = $('divider');
+  d.setAttribute('aria-valuenow', String(pct)); d.setAttribute('aria-valuetext', `Plan ${pct}%, 3D ${100 - pct}%`);
+  if (persist) saveView();
+}
+/* The divider between the panes: drag it, or focus it and use the arrow keys (Shift for bigger
+ * steps), Home and End; a double-click puts it back in the middle. */
+function bindDivider() {
+  const d = $('divider');
+  let dragging = false;
+  const at = e => { const r = $('stage').getBoundingClientRect(); return (e.clientX - r.left) / r.width; };
+  d.addEventListener('pointerdown', e => {
+    if (e.button !== 0) return;
+    e.preventDefault(); blurInspector(); d.setPointerCapture(e.pointerId); dragging = true; d.classList.add('on');
+  });
+  d.addEventListener('pointermove', e => { if (dragging) setSplit(at(e), false); });
+  const end = () => { if (!dragging) return; dragging = false; d.classList.remove('on'); saveView(); };
+  d.addEventListener('pointerup', end); d.addEventListener('pointercancel', end);
+  d.addEventListener('dblclick', () => setSplit(0.5));
+  d.addEventListener('keydown', e => {
+    const step = e.shiftKey ? 0.1 : 0.02, r = S.view.split;
+    const to = { ArrowLeft: r - step, ArrowDown: r - step, ArrowRight: r + step, ArrowUp: r + step, Home: SPLIT_MIN, End: SPLIT_MAX }[e.key];
+    if (to == null) return;
+    e.preventDefault(); e.stopPropagation(); setSplit(to);
+  });
 }
 function setTool(t) {
   S.view.tool = t;
@@ -122,8 +156,8 @@ function setToggle(k, v) {
   S.view[k] = v ?? !S.view[k];
   for (const b of document.querySelectorAll('[data-toggle]')) b.setAttribute('aria-pressed', String(!!S.view[b.dataset.toggle]));
   $('underlayCtl').hidden = !S.view.underlay;
-  try { localStorage.setItem(STORE_KEY + ':view', JSON.stringify({ grid: S.view.grid, snap: S.view.snap, clearances: S.view.clearances, dims: S.view.dims, labels: S.view.labels, underlayOpacity: S.view.underlayOpacity })); } catch { }
-  baseKey = ''; renderPlan(); renderInspector();
+  saveView();
+  baseKey = ''; renderPlan(); renderInspector(); renderFloorInfo();
 }
 
 /* ---------- library ---------- */
@@ -184,11 +218,15 @@ function addItem(ref, x, y) {
 }
 
 /* ---------- inspector ----------
- * The panel records what it was rendered for (data-panel, data-target) and every handler
+ * A floating card for the selection (a piece, several pieces, a pinned note or a measurement),
+ * placed beside it on the plan by placeCard(). With nothing selected it is hidden (panel "floor";
+ * the floor's summary is in the Floor info drawer).
+ * The card records what it was rendered for (data-panel, data-target) and every handler
  * resolves its target from that, never from the selection at event time. While the target is
  * unchanged the existing DOM is patched in place, so focus is kept and a click that straddles
  * a re-render (mousedown, blur → change → render, mouseup) still lands on the same button. */
 let inspKey = '';
+let inspMore = false;   // the piece card's "More" section: open or closed for the rest of the visit
 function renderInspector() {
   const el = $('inspector'), sel = selectedItems();
   const note = S.selNote && layout().notes.find(n => n.id === S.selNote);
@@ -198,10 +236,95 @@ function renderInspector() {
       : sel.length > 1 ? ['multi', sel.map(i => i.id).join(','), () => multiPanel(sel)]
         : note ? ['note', note.id, () => notePanel(note)]
           : meas ? ['measure', meas.id, () => measurePanel(meas)]
-            : ['floor', String(S.view.floor), floorPanel];
+            : ['floor', String(S.view.floor), () => ''];
   const key = panel + ':' + target;
   if (key === inspKey) { const next = document.createElement('div'); next.innerHTML = html(); morphChildren(el, next); }
-  else { el.innerHTML = html(); el.dataset.panel = panel; el.dataset.target = target; inspKey = key; }
+  else {
+    if (el.contains(document.activeElement)) $('plan').focus({ preventScroll: true });
+    el.innerHTML = html(); el.dataset.panel = panel; el.dataset.target = target; inspKey = key; el.scrollTop = 0;
+  }
+  el.setAttribute('aria-label', { item: 'Selected piece', multi: 'Selected pieces', note: 'Pinned note', measure: 'Measurement' }[panel] || 'Selection');
+  el.hidden = panel === 'floor';
+  placeCard();
+}
+
+/* ---------- card placement ----------
+ * The card sits beside what it describes: right of it, else left, below or above, whichever
+ * covers neither the selection (with its handles) nor the plan's floating chrome, and stays
+ * inside the plan pane. Anything else that floats over the plan and must stay visible can be
+ * marked [data-card-avoid] inside the stage; the card keeps clear of it too. In 3D-only view the
+ * card docks at the top right of the 3D pane, under its toolbar. */
+let cardSide = 0;   // the side used last time, kept while it is as good as any (no flip-flopping)
+function cardAnchor() {
+  const sel = selectedItems(), k = cam.s, P = 10;
+  const pts = [];
+  if (sel.length) {
+    for (const it of sel) pts.push(...corners(it));
+    if (sel.length === 1 && !sel[0].locked) pts.push(toWorld(sel[0], 0, -sel[0].d / 2 - 34 / k));   // the rotate handle
+  } else if (S.selNote) {
+    const n = layout().notes.find(n => n.id === S.selNote); if (n) { const b = pinBox(n, 1 / k); pts.push([b[0], b[1]], [b[2], b[3]]); }
+  } else if (S.selMeasure) {
+    const m = layout().measures.find(n => n.id === S.selMeasure); if (m) pts.push([m.x1, m.y1], [m.x2, m.y2]);
+  }
+  const xs = pts.map(p => (p[0] - cam.x) * k), ys = pts.map(p => (p[1] - cam.y) * k);
+  const a = [Math.min(...xs) - P, Math.min(...ys) - P, Math.max(...xs) + P, Math.max(...ys) + P];
+  return pts.length && a.every(Number.isFinite) ? a : null;
+}
+const boxOverlap = (a, b) => Math.max(0, Math.min(a[2], b[2]) - Math.max(a[0], b[0])) * Math.max(0, Math.min(a[3], b[3]) - Math.max(a[1], b[1]));
+function placeCard() {
+  const card = $('inspector');
+  if (card.hidden) return;
+  // out of the way while a piece is being dragged, turned or resized (back on release)
+  card.classList.toggle('busy', !!drag && (drag.kind === 'rotate' || drag.kind === 'resize' || (drag.kind === 'move' && drag.moved)));
+  const planOn = !$('planPane').hidden, pane = $(planOn ? 'planPane' : 'pane3d');
+  if (pane.hidden) return;
+  const st = $('stage').getBoundingClientRect(), pr = pane.getBoundingClientRect(), M = 12, G = 12, MINW = 232, MINH = 180;
+  const L = pr.left - st.left + M, T = pr.top - st.top + M, R = pr.right - st.left - M, B = pr.bottom - st.top - M;
+  // its natural size first: full width, as tall as its content (up to the pane)
+  card.style.width = Math.max(160, Math.min(288, R - L)) + 'px';
+  card.style.maxHeight = Math.max(120, B - T) + 'px';
+  const w = card.offsetWidth, h = card.offsetHeight;
+  // obstacles in stage pixels, [x0, y0, x1, y1, weight]: anything marked to be avoided, the pane's
+  // floating chrome, and above all its toolbar (the map and zoom matter less)
+  const rel = (r, k) => [r.left - st.left, r.top - st.top, r.right - st.left, r.bottom - st.top, k];
+  const avoid = [...$('stage').querySelectorAll('[data-card-avoid]')].filter(e => e.getClientRects().length).map(e => rel(e.getBoundingClientRect(), 3));
+  for (const el of pane.querySelectorAll(':scope > .float')) for (const c of el.children) { const r = c.getBoundingClientRect(); if (r.width && r.height) avoid.push(rel(r, el.classList.contains('toolbar') ? 3 : 1)); }
+  const inPane = (x, y, cw, ch) => [clamp(x, L, Math.max(L, R - cw)), clamp(y, T, Math.max(T, B - ch))];
+  const sum = (box, list, k) => list.reduce((s, b) => s + boxOverlap(box, b) * k * (b[4] || 1), 0);
+  let cands;
+  const a0 = planOn && cardAnchor();
+  if (a0) {
+    const ox = pr.left - st.left, oy = pr.top - st.top, a = [a0[0] + ox, a0[1] + oy, a0[2] + ox, a0[3] + oy];
+    // the other pieces on the floor: left uncovered where possible (one is often the next to click)
+    const others = floorItems().filter(i => !S.sel.has(i.id) && !isRug(i)).map(i => { const b = aabb(i); return [(b[0] - cam.x) * cam.s + ox, (b[1] - cam.y) * cam.s + oy, (b[2] - cam.x) * cam.s + ox, (b[3] - cam.y) * cam.s + oy]; });
+    const room = [R - (a[2] + G), (a[0] - G) - L, B - (a[3] + G), (a[1] - G) - T];   // right, left, below, above
+    cands = [0, 1, 2, 3].map(i => {
+      // where the full card does not fit on that side, it may get narrower (beside) or shorter
+      // and scroll (above, below), down to MINW / MINH
+      let cw = w, ch = h, x, y;
+      if (i < 2) { if (room[i] < w && room[i] >= MINW) cw = room[i]; x = i === 0 ? a[2] + G : a[0] - G - cw; y = (a[1] + a[3]) / 2 - ch / 2; }
+      else { if (room[i] < h && room[i] >= MINH) ch = room[i]; y = i === 2 ? a[3] + G : a[1] - G - ch; x = (a[0] + a[2]) / 2 - cw / 2; }
+      [x, y] = inPane(x, y, cw, ch);
+      const box = [x, y, x + cw, y + ch];
+      return { i, x, y, cw, ch, cost: boxOverlap(box, a) * 1000 + sum(box, avoid, 1) + sum(box, others, 2) + (w - cw) * h * 0.25 + (h - ch) * w * 0.5 };
+    });
+  } else {
+    // nothing to point at on screen (3D-only view, or the selection is gone): top right
+    const below = Math.max(T, ...avoid.filter(b => b[2] > R - w).map(b => b[3] + 8));
+    cands = [T, below].map((y0, i) => { const [x, y] = inPane(R - w, y0, w, h); return { i, x, y, cw: w, ch: h, cost: sum([x, y, x + w, y + h], avoid, 1) }; });
+  }
+  for (const c of cands) if (!Number.isFinite(c.cost)) c.cost = Infinity;
+  const best = Math.min(...cands.map(c => c.cost));
+  const pick = cands.find(c => c.i === cardSide && c.cost <= best) || cands.find(c => c.cost === best) || cands[0];
+  cardSide = pick.i;
+  let { x, y } = pick;
+  if (pick.cw !== w) {
+    // narrower: the content reflows, so centre it again on its new height
+    card.style.width = pick.cw + 'px';
+    const nh = card.offsetHeight; y = clamp(y + (pick.ch - nh) / 2, T, Math.max(T, B - nh));
+  }
+  if (pick.ch !== h) card.style.maxHeight = pick.ch + 'px';
+  card.style.left = Math.round(x) + 'px'; card.style.top = Math.round(y) + 'px';
 }
 /* Bring cur's subtree in line with next's: same-shaped nodes are updated in place (attributes,
  * text, form values except on the focused field), anything else is replaced. */
@@ -247,54 +370,64 @@ function issueList(it) {
   return `<ul class="issues">${lis.join('')}</ul>`;
 }
 
+const CLOSE_ICON = '<svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg>';
+/* The card's title row: the heading (or the name field) and a button that clears the selection. */
+const cardHead = title => `<div class="ihead">${title}<button class="icon sm" type="button" data-act="close" aria-label="Close" title="Deselect (Esc)">${CLOSE_ICON}</button></div>`;
+/* Where a piece's size comes from: measured, its source for your own furniture, or a typical size. */
+function sizeSource(it, D) {
+  const src = it.measured ? SOURCE_INFO.Measured : D.own && SOURCE_INFO[D.q];
+  return src ? `<span class="badge ${esc(src[0])}">${esc(src[1])}</span>` : `<span class="badge">Typical size – edit to match yours</span>`;
+}
 function itemPanel(it) {
   const D = def(it.ref), room = roomAt(it.f, it.x, it.y);
-  const src = it.measured ? SOURCE_INFO.Measured : D.own && SOURCE_INFO[D.q];
   const gaps = sideGaps(it, 600);
   const g = v => v === Infinity || v > 600 ? '–' : Math.round(v) + ' cm';
-  return `<div class="ihead"><div class="thumb">${iconThumb({ ...D, w: it.w, d: it.d })}</div><div style="flex:1">
-    <input class="ititle" id="fName" value="${esc(itemName(it))}" maxlength="${NAME_MAX}" aria-label="Name">
-    <div class="isub">${esc(room ? room.n : 'Outside the rooms')} · ${esc(PLAN[it.f].name)} floor ${src ? `<span class="badge ${esc(src[0])}">${esc(src[1])}</span>` : ''}</div></div></div>
+  return cardHead(`<input class="ititle" id="fName" value="${esc(itemName(it))}" maxlength="${NAME_MAX}" aria-label="Name">`) + `
+  <div class="isub">${esc(room ? room.n : 'Outside the rooms')} · ${esc(PLAN[it.f].name)} floor</div>
+  <div class="isrc">${sizeSource(it, D)}</div>
   ${D.hint ? `<div class="note-hint">${esc(D.hint)}</div>` : ''}
-  <h3>Size</h3>
   <div class="fields">
     <label class="f">Width<span class="unit" data-u="cm"><input id="fW" type="number" min="5" max="1000" step="1" value="${Number(it.w)}" inputmode="decimal"></span></label>
     <label class="f">Depth<span class="unit" data-u="cm"><input id="fD" type="number" min="5" max="1000" step="1" value="${Number(it.d)}" inputmode="decimal"></span></label>
     <label class="f">Height<span class="unit" data-u="cm"><input id="fH" type="number" min="1" max="400" step="1" value="${Number(it.h)}" inputmode="decimal"></span></label>
   </div>
+  <div class="rotrow">
+    <label class="f">Rotation<span class="unit" data-u="°"><input id="fRot" type="number" step="1" value="${Number(round1(it.rot))}"></span></label>
+    <button class="btn sm" type="button" data-act="rotL" title="Rotate 90° anticlockwise (Shift R)" aria-label="Rotate 90° anticlockwise">⟲ 90°</button>
+    <button class="btn sm" type="button" data-act="rotR" title="Rotate 90° clockwise (R)" aria-label="Rotate 90° clockwise">⟳ 90°</button>
+  </div>
+  ${issueList(it)}
+  <div class="row acts">
+    <button class="btn sm" type="button" data-act="dup" title="Ctrl/⌘ D">Duplicate</button>
+    <button class="btn sm danger" type="button" data-act="del" title="Delete">Remove</button>
+    <button class="btn sm ghost" type="button" data-act="more" aria-expanded="${inspMore}" aria-controls="inspMore">${inspMore ? 'Less' : 'More'}</button>
+  </div>
+  <div id="inspMore" class="imore"${inspMore ? '' : ' hidden'}>
   <h3>Position</h3>
-  <div class="fields">
+  <div class="fields two">
     <label class="f">Across<span class="unit" data-u="cm"><input id="fX" type="number" min="${XY_MIN}" max="${XY_MAX}" step="1" value="${Number(round1(it.x))}"></span></label>
     <label class="f">Down<span class="unit" data-u="cm"><input id="fY" type="number" min="${XY_MIN}" max="${XY_MAX}" step="1" value="${Number(round1(it.y))}"></span></label>
-    <label class="f">Rotation<span class="unit" data-u="°"><input id="fRot" type="number" step="1" value="${Number(round1(it.rot))}"></span></label>
-  </div>
-  <div class="row" style="margin-top:8px">
-    <button class="btn sm" type="button" data-act="rotL" title="Rotate 90° anticlockwise (Shift R)">⟲ 90°</button>
-    <button class="btn sm" type="button" data-act="rotR" title="Rotate 90° clockwise (R)">⟳ 90°</button>
-    <label class="f" style="flex:1 1 110px"><select id="fFloor" aria-label="Move to floor">${PLAN.map((F, i) => `<option value="${Number(i)}"${i === it.f ? ' selected' : ''}>${F.name} floor</option>`).join('')}</select></label>
+    <label class="f full"><select id="fFloor" aria-label="Move to floor">${PLAN.map((F, i) => `<option value="${Number(i)}"${i === it.f ? ' selected' : ''}>${esc(F.name)} floor</option>`).join('')}</select></label>
   </div>
   <h3>Clear space around it</h3>
-  <div class="fields" style="grid-template-columns:repeat(4,minmax(0,1fr))">
-    ${['Back', 'Right', 'Front', 'Left'].map((n, i) => `<div class="kpi"><span>${n}</span><b style="font-size:15px">${g(gaps[i].d)}</b></div>`).join('')}
+  <div class="fields gaps">
+    ${['Back', 'Right', 'Front', 'Left'].map((n, i) => `<div class="kpi"><span>${n}</span><b>${g(gaps[i].d)}</b></div>`).join('')}
   </div>
-  <h3>Fit check</h3>${issueList(it)}
   <h3>Link &amp; notes</h3>
   <div class="fields two">
     <label class="f full">Link<input id="fLink" type="url" maxlength="${TEXT_MAX}" value="${esc(it.link)}" placeholder="https://"></label>
     <label class="f full">Notes<textarea id="fNotes" maxlength="${TEXT_MAX}" placeholder="Fabric, delivery date, what to check…">${esc(it.notes)}</textarea></label>
   </div>
-  <h3>Actions</h3>
-  <div class="row">
-    <button class="btn sm" type="button" data-act="dup" title="Ctrl/⌘ D">Duplicate</button>
+  <div class="row" style="margin-top:10px">
     <button class="btn sm" type="button" data-act="lock">${it.locked ? 'Unlock' : 'Lock'}</button>
     <button class="btn sm" type="button" data-act="reset" ${it.w === D.w && it.d === D.d && it.h === D.h ? 'disabled' : ''}>Reset size</button>
-    <button class="btn sm danger" type="button" data-act="del" title="Delete">Remove</button>
+  </div>
   </div>`;
 }
 
 function multiPanel(sel) {
   const al = [['left', 'Left edges'], ['hcenter', 'Centres across'], ['right', 'Right edges'], ['top', 'Top edges'], ['vcenter', 'Centres down'], ['bottom', 'Bottom edges']];
-  return `<h3>${sel.length} pieces selected</h3>
+  return cardHead(`<h2 class="ctitle">${sel.length} pieces selected</h2>`) + `
   <div class="kpis"><div class="kpi"><b>${sel.length}</b><span>pieces</span></div><div class="kpi"><b>${sel.filter(i => fitIssues(i).length).length}</b><span>with issues</span></div></div>
   <h3>Align</h3><div class="row">${al.map(([k, n]) => `<button class="btn sm" type="button" data-align="${k}">${n}</button>`).join('')}</div>
   <h3>Distribute</h3><div class="row"><button class="btn sm" type="button" data-dist="x" ${sel.length < 3 ? 'disabled' : ''}>Evenly across</button><button class="btn sm" type="button" data-dist="y" ${sel.length < 3 ? 'disabled' : ''}>Evenly down</button></div>
@@ -304,7 +437,7 @@ function multiPanel(sel) {
 
 function notePanel(n) {
   const idx = layout().notes.filter(x => x.f === n.f).indexOf(n) + 1;
-  return `<h3>Pinned note ${idx}</h3>
+  return cardHead(`<h2 class="ctitle">Pinned note ${idx}</h2>`) + `
   <div class="seg" role="group" aria-label="Kind" style="width:100%;flex-wrap:wrap">${NOTE_KINDS.map(([k, t]) => `<button type="button" style="flex:1 1 auto;justify-content:center;padding:0 6px" data-kind="${esc(k)}" aria-pressed="${n.kind === k}">${esc(t)}</button>`).join('')}</div>
   <label class="f full" style="margin-top:10px">Note<textarea id="noteText" rows="8" maxlength="${TEXT_MAX}" placeholder="What needs checking here?">${esc(n.text)}</textarea></label>
   <div class="row" style="margin-top:10px"><button class="btn sm danger" type="button" data-act="delNote">Delete note</button></div>
@@ -312,11 +445,13 @@ function notePanel(n) {
 }
 function measurePanel(m) {
   const len = Math.hypot(m.x2 - m.x1, m.y2 - m.y1);
-  return `<h3>Measurement</h3><div class="kpis"><div class="kpi" style="grid-column:span 2"><b>${(len / 100).toFixed(2)} m</b><span>${Math.round(len)} cm on the redrawn plan</span></div></div>
+  return cardHead('<h2 class="ctitle">Measurement</h2>') + `<div class="kpis"><div class="kpi" style="grid-column:span 2"><b>${(len / 100).toFixed(2)} m</b><span>${Math.round(len)} cm on the redrawn plan</span></div></div>
   <p class="intro" style="margin-top:12px">The plan is redrawn from the agent's drawing (not to scale), so confirm anything critical with a tape measure.</p>
   <div class="row"><button class="btn sm danger" type="button" data-act="delMeasure">Delete measurement</button></div>`;
 }
 
+/* ---------- floor info drawer: summary, rooms, ceiling, fit issues and pinned notes ---------- */
+function renderFloorInfo() { $('floorInfo').innerHTML = floorPanel(); }
 function floorPanel() {
   const F = PLAN[S.view.floor], items = floorItems(), iss = allIssues(items);
   const notes = layout().notes.filter(n => n.f === S.view.floor);
@@ -350,7 +485,7 @@ function bindInspector() {
     else if (id === 'fX') num(t, it, (i, v) => { i.x = clamp(v, XY_MIN, XY_MAX); t.value = round1(i.x); }, 'Move');
     else if (id === 'fY') num(t, it, (i, v) => { i.y = clamp(v, XY_MIN, XY_MAX); t.value = round1(i.y); }, 'Move');
     else if (id === 'fRot') num(t, it, (i, v) => { i.rot = ((v % 360) + 360) % 360; }, 'Rotate');
-    else if (id === 'fFloor' && it) { const f = +t.value; change('Move to floor', () => { const l = PLAN[f].labels.find(l => l.dims) || PLAN[f].labels[0]; it.f = f; it.x = l.x; it.y = l.y; }); setFloor(f); S.sel = new Set([it.id]); renderAll(); }
+    else if (id === 'fFloor' && it) { const f = +t.value; t.blur(); change('Move to floor', () => { const l = PLAN[f].labels.find(l => l.dims) || PLAN[f].labels[0]; it.f = f; it.x = l.x; it.y = l.y; }); setFloor(f); S.sel = new Set([it.id]); renderAll(); }
     else if (id === 'fName' && it) change('Rename', () => { const v = t.value.trim().slice(0, NAME_MAX); it.name = v && v !== def(it.ref).name ? v : ''; });
     else if (id === 'fLink' && it) change('Set link', () => { it.link = t.value.trim().slice(0, TEXT_MAX); });
     else if (id === 'fNotes' && it) change('Edit notes', () => { it.notes = t.value.slice(0, TEXT_MAX); });
@@ -362,14 +497,26 @@ function bindInspector() {
   el.addEventListener('keydown', e => { if (e.key === 'Enter' && e.target.tagName === 'INPUT') e.target.blur(); });
   el.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
-    const T = inspTarget(), sel = T.items;
+    const T = inspTarget();
     if (b.dataset.kind) { const n = T.note; if (n) change('Change note type', () => { n.kind = b.dataset.kind; }); }
-    else if (b.dataset.pick) { const it = layout().items.find(i => i.id === b.dataset.pick); if (it) { if (it.f !== S.view.floor) setFloor(it.f); S.sel = new Set([it.id]); focusItem(it); renderAll(); } }
-    else if (b.dataset.notePick) { S.selNote = b.dataset.notePick; S.sel.clear(); renderAll(); }
+    else if (b.dataset.pick) pickItem(b.dataset.pick);
+    else if (b.dataset.act === 'more') { inspMore = !inspMore; renderInspector(); }
+    else if (b.dataset.act === 'close') { S.sel.clear(); S.selNote = null; S.selMeasure = null; renderAll(); $('plan').focus({ preventScroll: true }); }
     else if (b.dataset.align) alignSel(b.dataset.align);
     else if (b.dataset.dist) distributeSel(b.dataset.dist);
     else if (b.dataset.act) action(b.dataset.act, T);
   });
+  // Floor info: a fit issue or a pinned note picked from the list is selected and the drawer closes
+  $('floorInfo').addEventListener('click', e => {
+    const b = e.target.closest('button'); if (!b) return;
+    if (b.dataset.pick) { setDrawer(null); pickItem(b.dataset.pick); }
+    else if (b.dataset.notePick) { setDrawer(null); S.selNote = b.dataset.notePick; S.sel.clear(); S.selMeasure = null; renderAll(); }
+  });
+}
+function pickItem(id) {
+  const it = layout().items.find(i => i.id === id); if (!it) return;
+  if (it.f !== S.view.floor) setFloor(it.f);
+  S.sel = new Set([it.id]); S.selNote = null; S.selMeasure = null; focusItem(it); renderAll();
 }
 function focusItem(it) {
   const vx = svgW / cam.s, vy = svgH / cam.s;
@@ -439,10 +586,13 @@ function bindMenuKeys(menu, close) {
 }
 
 /* ---------- drawers ----------
- * At 980 px and below the library and details panels slide over the stage. While one is open the
- * scrim sits behind it (tap to close), Escape closes it and the closed drawers are inert. */
+ * Floor info (right) always slides over the stage; at 980 px and below so does the library (left).
+ * While one is open the scrim sits behind it (tap to close), Escape closes it and the closed
+ * drawers are inert. */
 const NARROW = matchMedia('(max-width:980px)');
 function drawerOpen() { const c = $('app').classList; return c.contains('show-left') ? 'left' : c.contains('show-right') ? 'right' : null; }
+/* The drawer that is open and slides over the stage (null when none, or the docked library). */
+function overlayDrawer() { const d = drawerOpen(); return d === 'right' || (d && NARROW.matches) ? d : null; }
 /* side: 'left', 'right' or null. Focus inside a drawer that closes goes back to its toggle. */
 function setDrawer(side) {
   const was = drawerOpen();
@@ -456,8 +606,8 @@ function setDrawer(side) {
 /* The scrim serves the modal (above everything) and an open drawer (under the drawer). */
 function syncScrim() {
   const narrow = NARROW.matches, side = drawerOpen(), modal = !$('modal').hidden;
-  $('leftPanel').inert = narrow && side !== 'left'; $('rightPanel').inert = narrow && side !== 'right';
-  $('scrim').hidden = !modal && !(narrow && side);
+  $('leftPanel').inert = narrow && side !== 'left'; $('rightPanel').inert = side !== 'right';
+  $('scrim').hidden = !modal && !overlayDrawer();
   $('scrim').classList.toggle('drawer', !modal);
 }
 
@@ -549,7 +699,7 @@ function closeModal(v) {
   // an opener that is gone, hidden or now inert (e.g. in a drawer that closed): fall back to the
   // drawer's toggle on narrow screens, else the plan
   const usable = el => el && el.isConnected && !el.closest('[inert]') && el.getClientRects().length;
-  if (o && !usable(o)) { const p = o.closest && o.closest('.panel'); const f = p && NARROW.matches ? $(p.id === 'leftPanel' ? 'toggleLeft' : 'toggleRight') : $('plan'); if (usable(f)) f.focus(); }
+  if (o && !usable(o)) { const p = o.closest && o.closest('.panel'); const f = p && (NARROW.matches || p.id === 'rightPanel') ? $(p.id === 'leftPanel' ? 'toggleLeft' : 'toggleRight') : $('plan'); if (usable(f)) f.focus(); }
   else if (o) o.focus();
   const d = modalDone; modalDone = null; if (d) d(v);
 }
@@ -660,10 +810,10 @@ async function resetProject() {
 }
 
 /* ---------- keyboard ---------- */
-const CONTROLS = 'button, a, [role=button], [role=tab], [role=menuitem], select, input, textarea, [contenteditable]';
+const CONTROLS = 'button, a, [role=button], [role=tab], [role=menuitem], [role=separator], select, input, textarea, [contenteditable]';
 const ARROW_KEYS = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'];
 /* Controls that use the arrows themselves; on plain buttons and cards the arrows still move the selection. */
-const ARROW_CONTROLS = 'input, select, textarea, [contenteditable], [role=tab], [role=menuitem]';
+const ARROW_CONTROLS = 'input, select, textarea, [contenteditable], [role=tab], [role=menuitem], [role=separator]';
 /* Select exactly one piece: the next (dir 1) or previous (-1) on this floor in layout order, wrapping. */
 function cycleSelection(dir) {
   const items = floorItems(); if (!items.length) return;
@@ -682,7 +832,7 @@ function bindKeys() {
       if (e.key === 'Escape') {
         e.target.blur();
         // one Escape leaves a field inside an open drawer and closes the drawer
-        const side = NARROW.matches && drawerOpen();
+        const side = overlayDrawer();
         if (side && e.target.closest('.panel')) { setDrawer(null); $(side === 'left' ? 'toggleLeft' : 'toggleRight').focus(); }
       }
       return;
@@ -704,7 +854,7 @@ function bindKeys() {
     if (e.key === ' ') { spaceDown = true; $('plan').classList.add('panning'); e.preventDefault(); return; }
     if (e.key === 'Escape' && !$('layoutMenu').hidden) { toggleMenu(false, true); return; }
     if (e.key === 'Escape' && !$('moreMenu').hidden) { moreMenu(false, true); return; }
-    if (e.key === 'Escape' && NARROW.matches && drawerOpen()) { const t = $(drawerOpen() === 'left' ? 'toggleLeft' : 'toggleRight'); setDrawer(null); t.focus(); return; }
+    if (e.key === 'Escape' && overlayDrawer()) { const t = $(overlayDrawer() === 'left' ? 'toggleLeft' : 'toggleRight'); setDrawer(null); t.focus(); return; }
     if (e.key === 'Escape') { if (S.view.tool !== 'select') setTool('select'); else { S.sel.clear(); S.selNote = null; S.selMeasure = null; renderAll(); } return; }
     if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); deleteSel(); return; }
     if (e.key === '?') { shortcutsDialog(); return; }
@@ -746,14 +896,14 @@ function bindUI() {
   $('undoBtn').onclick = undo; $('redoBtn').onclick = redo;
   $('exportBtn').onclick = exportDialog; $('paletteBtn').onclick = paletteDialog; $('helpBtn').onclick = shortcutsDialog;
   $('customBtn').onclick = customDialog;
-  $('warnBtn').onclick = () => { S.sel.clear(); S.selNote = null; S.selMeasure = null; renderAll(); setDrawer('right'); };
+  $('warnBtn').onclick = () => setDrawer('right');
   $('projName').maxLength = NAME_MAX;
   $('projName').onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); e.target.blur(); } };
   $('projName').onchange = e => change('Rename project', () => { S.project.name = e.target.value.trim().slice(0, NAME_MAX) || '19 Stratford Road'; });
   $('toggleLeft').onclick = () => setDrawer(drawerOpen() === 'left' ? null : 'left');
   $('toggleRight').onclick = () => setDrawer(drawerOpen() === 'right' ? null : 'right');
   for (const b of document.querySelectorAll('[data-close-drawer]')) b.onclick = () => setDrawer(null);
-  NARROW.addEventListener('change', () => { moreMenu(false); if (NARROW.matches) syncScrim(); else setDrawer(null); });
+  NARROW.addEventListener('change', () => { moreMenu(false); if (!NARROW.matches && drawerOpen() === 'left') setDrawer(null); else syncScrim(); });
   syncScrim();
   // toasts follow the dialog when it or the window changes size
   new ResizeObserver(placeToasts).observe($('modal'));
@@ -791,7 +941,7 @@ function bindUI() {
   $('cutawayBtn').onclick = () => { V3.cutaway = !V3.cutaway; $('cutawayBtn').setAttribute('aria-pressed', String(V3.cutaway)); mark3d(true); };
   $('walkBtn').onclick = () => setWalk(!V3.walk);
   $('frameBtn').onclick = () => { if (V3.walk) setWalk(false); frame3d(); };
-  bindInspector(); bindLayoutMenu(); bindModal(); bindKeys();
+  bindInspector(); bindDivider(); bindLayoutMenu(); bindModal(); bindKeys();
   for (const b of document.querySelectorAll('[data-toggle]')) b.setAttribute('aria-pressed', String(!!S.view[b.dataset.toggle]));
   $('legend').innerHTML = `<span><i style="background:transparent;border:2px dashed var(--bad)"></i>Fit issue</span><span><i style="background:repeating-linear-gradient(45deg,#3c8dbc55 0 2px,transparent 2px 5px);border:1px dashed #3c8dbc"></i>Space needed</span><span><i style="background:#1f6f8b"></i>Distance</span>`;
 }

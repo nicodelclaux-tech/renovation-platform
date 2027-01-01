@@ -51,6 +51,7 @@ export async function doubleClickRotates() {
   await page.mouse.dblclick(p.x, p.y);
   assert.equal((await getItem(page, 'iA')).rot, 180, 'rotated again');
   await page.click('#zoomIn'); await page.click('#zoomIn');
+  await page.keyboard.press('Escape');   // nothing selected, so no card over the canvas
   const s0 = await page.evaluate(() => planner.cam.s);
   const box = await page.locator('#plan').boundingBox();
   await page.mouse.dblclick(box.x + box.width / 2, box.y + box.height / 2);

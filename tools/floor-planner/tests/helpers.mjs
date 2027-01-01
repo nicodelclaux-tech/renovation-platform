@@ -57,3 +57,24 @@ export function assert(cond, msg = 'assertion failed') { if (!cond) throw new Er
 assert.equal = (actual, expected, msg = 'values differ') => {
   if (actual !== expected) throw new Error(`${msg}: expected ${JSON.stringify(expected)}, got ${JSON.stringify(actual)}`);
 };
+
+/** Open the "More" section of the piece card (position, floor, clear space, link, notes, lock). */
+export async function openCardMore(page) {
+  const b = page.locator('#inspector [data-act="more"]');
+  if (await b.getAttribute('aria-expanded') !== 'true') await b.click();
+}
+
+/** Screen point of the plan point (x, y) in cm, or the nearest one to it where a click reaches the
+ *  bare plan: not the inspector card or other chrome floating over it, and not a piece, note,
+ *  measurement or handle. Null when there is none within 15 m. */
+export const clearPlanPoint = (page, x, y) => page.evaluate(([x, y]) => {
+  const r = document.getElementById('plan').getBoundingClientRect(), c = planner.cam;
+  for (let d = 0; d <= 1500; d += 20) for (let a = 0; a < 16; a++) {
+    const t = a / 16 * 2 * Math.PI, sx = r.left + (x + Math.cos(t) * d - c.x) * c.s, sy = r.top + (y + Math.sin(t) * d - c.y) * c.s;
+    if (sx < r.left + 2 || sx > r.right - 2 || sy < r.top + 2 || sy > r.bottom - 2) continue;
+    const e = document.elementFromPoint(sx, sy);
+    if (e && e.closest('#plan') && !e.closest('[data-id], [data-note], [data-measure], [data-h]')) return { x: sx, y: sy };
+    if (!d) break;
+  }
+  return null;
+}, [x, y]);

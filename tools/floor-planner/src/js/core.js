@@ -31,6 +31,7 @@ const S = {
   view: {
     floor: 1, mode: '2d', tool: 'select', grid: true, snap: true, clearances: true, dims: true, labels: true,
     underlay: false, underlayOpacity: 0.45, panelLeft: true, panelRight: true,
+    split: 0.5,   // the plan pane's share of the stage in Split view
   },
   sel: new Set(), selNote: null, selMeasure: null, clipboard: null,
 };
@@ -218,6 +219,25 @@ function normalise(raw) {
   const settings = oldSettings(raw.settings);
   if (settings) project.settings = settings;
   return { project, repaired };
+}
+
+/* View settings kept in this browser (STORE_KEY + ':view'): only these keys, with these types,
+ * and numbers clamped to their range. Anything else in the stored object is ignored. */
+const VIEW_MODES = ['2d', 'split', '3d'], VIEW_TOGGLES = ['grid', 'snap', 'clearances', 'dims', 'labels'];
+const SPLIT_MIN = 0.25, SPLIT_MAX = 0.75;
+function normaliseView(raw) {
+  const out = {}, fin = v => typeof v === 'number' && Number.isFinite(v);
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+  for (const k of VIEW_TOGGLES) if (typeof raw[k] === 'boolean') out[k] = raw[k];
+  if (fin(raw.underlayOpacity)) out.underlayOpacity = clamp(raw.underlayOpacity, 0, 1);
+  if (VIEW_MODES.includes(raw.mode)) out.mode = raw.mode;
+  if (fin(raw.split)) out.split = clamp(raw.split, SPLIT_MIN, SPLIT_MAX);
+  return out;
+}
+function saveView() {
+  const v = { mode: S.view.mode, split: S.view.split, underlayOpacity: S.view.underlayOpacity };
+  for (const k of VIEW_TOGGLES) v[k] = S.view[k];
+  try { localStorage.setItem(STORE_KEY + ':view', JSON.stringify(v)); } catch { /* storage unavailable */ }
 }
 
 /* Read the saved project. Damaged entries are repaired, never a reason to throw the project away;

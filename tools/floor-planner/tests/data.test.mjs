@@ -1,5 +1,5 @@
 // Loading, repair and persistence of stored projects.
-import { open, assert, STORE_KEY } from './helpers.mjs';
+import { open, openCardMore, assert, STORE_KEY } from './helpers.mjs';
 
 const item = (id, extra = {}) => ({ id, ref: 'armchair', f: 1, x: 600, y: 600, w: 80, d: 85, h: 80, rot: 0, color: '#8a8f86', status: 'buy', price: '', link: '', notes: '', locked: false, ...extra });
 const project = (over = {}, layout = {}) => JSON.stringify({
@@ -108,6 +108,7 @@ export async function appSavedProjectReloadsWithoutRepairs() {
   // a custom piece placed on the plan, plus notes typed into the inspector, must survive a save/load cycle cleanly
   await page.keyboard.press('Control+k'); await page.keyboard.type('custom piece'); await page.keyboard.press('Enter');
   await page.fill('#cName', 'Chest'); await page.click('#cform [type="submit"]');
+  await openCardMore(page);
   await page.fill('#fNotes', 'Oak'); await page.locator('#fNotes').dispatchEvent('change');
   await page.waitForTimeout(500);
   const before = await page.evaluate(() => JSON.stringify(planner.state.project));

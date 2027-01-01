@@ -13,10 +13,10 @@ export async function tabMovesThroughHeader() {
   assert.equal(await page.evaluate(() => document.activeElement === document.body), true, 'starts on body');
   await page.keyboard.press('Tab');
   assert.equal(await active(page), 'projName', 'first Tab reaches the first header control');
-  const seen = ['projName'];
+  const seen = ['projName'], mode0 = await page.evaluate(() => planner.state.view.mode);
   for (let i = 0; i < 4; i++) { await page.keyboard.press('Tab'); seen.push(await active(page)); }
   assert.equal(seen.join(), 'projName,floor0,floor1,floor2,floor3', 'Tab walks on through the header');
-  assert.equal(await page.evaluate(() => planner.state.view.mode), '2d', 'Tab does not change the view');
+  assert.equal(await page.evaluate(() => planner.state.view.mode), mode0, 'Tab does not change the view');
   await page.keyboard.press('Shift+Tab');
   assert.equal(await active(page), 'floor2', 'Shift+Tab goes back');
   assert.equal(errors.join('\n'), '', 'page errors');
@@ -53,9 +53,10 @@ export async function spaceActivatesFocusedButton() {
 export async function backtickCyclesMode() {
   const { page, errors } = await open();
   const mode = () => page.evaluate(() => planner.state.view.mode);
-  await page.keyboard.press('Backquote'); assert.equal(await mode(), 'split', 'plan → split');
+  assert.equal(await mode(), 'split', 'opens in split');
   await page.keyboard.press('Backquote'); assert.equal(await mode(), '3d', 'split → 3D');
   await page.keyboard.press('Backquote'); assert.equal(await mode(), '2d', '3D → plan');
+  await page.keyboard.press('Backquote'); assert.equal(await mode(), 'split', 'plan → split');
   await page.click('#helpBtn');
   const help = await page.textContent('#modalBody');
   assert(help.includes('`') && !help.includes('Tab cycles'), 'help lists the backtick');
@@ -256,7 +257,7 @@ const MEASURE = () => {
     'title of a placed card': document.querySelector('.card.spent .cname'),
     'inactive floor label': document.querySelector('#floors button[aria-pressed=false] small'),
     'hint': document.querySelector('.pfoot .hint'),
-    'section caption': document.querySelector('#inspector h3'),
+    'section caption': document.querySelector('#floorInfo h3'),
     'note chip keep': document.querySelector('.notecard .kind-keep'),
     'note chip compromise': document.querySelector('.notecard .kind-compromise'),
     'note chip unplaced': document.querySelector('.notecard .kind-unplaced'),

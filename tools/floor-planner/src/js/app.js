@@ -4,18 +4,17 @@
 function boot() {
   const loaded = loadProject();
   S.project = loaded.project;
-  try {
-    // only the keys saveView writes, with the expected types
-    const v = JSON.parse(localStorage.getItem(STORE_KEY + ':view') || '{}');
-    if (v && typeof v === 'object') {
-      for (const k of ['grid', 'snap', 'clearances', 'dims', 'labels']) if (typeof v[k] === 'boolean') S.view[k] = v[k];
-      if (typeof v.underlayOpacity === 'number' && Number.isFinite(v.underlayOpacity)) S.view.underlayOpacity = Math.min(1, Math.max(0, v.underlayOpacity));
-    }
-  } catch { }
+  let saved = {};
+  try { saved = normaliseView(JSON.parse(localStorage.getItem(STORE_KEY + ':view') || '{}')); } catch { }
+  Object.assign(S.view, saved);
+  // a first visit opens in Split on a laptop screen, in Plan on narrow ones; a saved choice wins
+  if (!saved.mode) S.view.mode = NARROW.matches ? '2d' : 'split';
   S.view.underlay = false;
   buildRasters();
   bindUI();
   setupPlan();
+  setSplit(S.view.split, false);
+  setMode(S.view.mode, false);
   $('fileIn').onchange = e => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; };
   renderAll();
   if (loaded.changed) save();

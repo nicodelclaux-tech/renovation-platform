@@ -116,6 +116,7 @@ function resize3d() {
   const host = $('view3d'), w = host.clientWidth, h = host.clientHeight; if (!w || !h) return;
   V3.renderer.setSize(w, h); V3.camera.aspect = w / h; V3.camera.updateProjectionMatrix(); V3.needRender = true;
   autoFrame3d();
+  placeCard();
 }
 
 function loop3d(t) {

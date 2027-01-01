@@ -19,7 +19,17 @@ three.js included, is inside the file. Work is saved in the browser.
 - **Library.** About 90 generic pieces in 12 categories, plus *My furniture*
   (the 42 owned items, 15 of them sized from photos, with how many are left to place) and custom pieces.
 - **Views.** Plan, Split and 3D; the backtick key (`` ` ``) cycles through them.
+  A laptop screen opens in Split (plan left, 3D right) until you pick another
+  view. Drag the divider between the panes (or focus it and use the arrow keys)
+  to share the width between 25 % and 75 %; double-click it for 50 / 50. The
+  view and the divider position are remembered in this browser.
   Floors are 1 – 5 or PgUp / PgDn; press ? for every shortcut.
+- **Selection card.** A selected piece, note or measurement gets a small card
+  beside it on the plan: name, width / depth / height, rotation, where the size
+  comes from, duplicate and remove; *More* has position, floor, clear space,
+  link, notes, lock and reset size. The **ⓘ Floor info** button in the header
+  opens the floor's summary: pieces, rooms and their sizes, ceiling height,
+  fit issues and pinned notes.
 - **3D.** *This floor*, or *Up to this floor* (every floor from the lower ground
   up to the one you are on, stacked like a dollhouse), with:
   - colours that match the plan and the library;
@@ -33,7 +43,7 @@ three.js included, is inside the file. Work is saved in the browser.
   - A link and notes on each piece.
   - A command palette (⌘K / Ctrl K).
 - **Phones and tablets.** The header compacts below 1180 px; at 980 px and
-  below the library and details become drawers, and the floors and views get
+  below the library becomes a drawer, and the floors and views get
   their own row. Anything the header has no room for (renaming the project,
   Split, the command palette and, on phones, layouts and help) is in
   the **⋯ More** menu. Touch targets are at least 44 px.
@@ -62,7 +72,7 @@ and `Pillow`.
 
 - The agent's plan is marked "not to scale". Check key walls, doors and
   radiators in person before buying.
-- Ceiling heights other than the ground floor are estimates. The floor panel
+- Ceiling heights other than the ground floor are estimates. Floor info
   shows each floor's height (marked "est." where estimated); they cannot be
   edited in the planner.
 - Inside Claude, a GLB download arrives as a `.zip` when the host does not

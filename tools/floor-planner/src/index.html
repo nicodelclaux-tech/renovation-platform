@@ -26,6 +26,7 @@
         <button type="button" data-mode="3d">3D</button>
       </div>
     </div>
+    <button class="icon" id="toggleRight" type="button" aria-label="Floor info: rooms, fit issues and notes" aria-controls="rightPanel" aria-expanded="false" title="Floor info: rooms, fit issues and notes"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg></button>
     <div class="spacer"></div>
     <div class="grp">
       <button class="icon" id="undoBtn" type="button" title="Undo (Ctrl/⌘ Z)" aria-label="Undo"><svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 0 12h-3"/></svg></button>
@@ -42,7 +43,6 @@
       <button class="icon" id="moreBtn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="moreMenu" aria-label="More" title="More"><svg viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01" stroke-width="3"/></svg></button>
       <div class="menu more" id="moreMenu" role="menu" aria-label="More" hidden></div>
     </div>
-    <button class="icon only-narrow" id="toggleRight" type="button" aria-label="Show details" aria-controls="rightPanel" aria-expanded="false" title="Details"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg></button>
   </header>
 
   <aside class="panel left" id="leftPanel" aria-label="Object library">
@@ -91,6 +91,7 @@
       </div>
       <div class="float bl legend" id="legend"></div>
     </section>
+    <div class="divider" id="divider" role="separator" aria-orientation="vertical" aria-label="Resize the plan and 3D panes" aria-controls="planPane pane3d" aria-valuemin="25" aria-valuemax="75" aria-valuenow="50" tabindex="0" title="Drag to resize · double-click to reset" hidden></div>
     <section class="pane view3d-pane" id="pane3d" aria-label="3D view" hidden>
       <div id="view3d" class="view3d" tabindex="0" aria-label="3D view. Drag to orbit, scroll to zoom, right-drag to pan."></div>
       <div class="toolbar float tl" role="toolbar" aria-label="3D tools">
@@ -107,11 +108,12 @@
       </div>
       <div class="walkhelp" id="walkHelp" hidden>Drag to look · <b>W A S D</b> or arrows to move · <b>Q E</b> turn · <b>Shift</b> faster · <b>Esc</b> to stop</div>
     </section>
+    <div id="inspector" class="inspector icard" role="region" aria-label="Selection" hidden></div>
   </main>
 
-  <aside class="panel right" id="rightPanel" aria-label="Details">
-    <div class="dhead"><span>Details</span><button class="icon" type="button" data-close-drawer aria-label="Close details"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
-    <div id="inspector" class="inspector"></div>
+  <aside class="panel right" id="rightPanel" aria-label="Floor info">
+    <div class="dhead"><span>Floor info</span><button class="icon" type="button" data-close-drawer aria-label="Close floor info"><svg viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+    <div id="floorInfo" class="info"></div>
   </aside>
 
   <footer class="status">
