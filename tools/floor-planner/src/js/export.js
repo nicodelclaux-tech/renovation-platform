@@ -196,21 +196,25 @@ function exportJSON() { saveFile(`${slug(S.project.name)}-project-${today()}.jso
 
 /* ---------- 3D ---------- */
 /* What the 3D view shows (its scope and floor), rendered offscreen at a fixed size and framed to fit.
+ * Taken while walking, it is the overview of the walker's floor: the building is rebuilt as not walking
+ * for the render (no ceilings or daylight, the cutaway if it is on) and as walking again after.
  * The app's mode, camera and canvas are left as they were. */
 async function export3dPNG(w = 1920, h = 1080) {
   init3d(); sync3d();
   await Promise.all(rugsReady(V3.furniture));
-  const r = V3.renderer, cam = V3.camera.clone();
-  cam.aspect = w / h;
-  // keep the user's orbit angle when there is one; otherwise the default view
-  fitCamera(cam, shownBox(), V3.framed && !V3.walk ? V3.camera.position.clone().sub(V3.controls.target) : undefined);
+  const r = V3.renderer, cam = V3.camera.clone(), walking = V3.walk;
   const size = r.getSize(new THREE.Vector2()), pr = r.getPixelRatio(), sel = V3.selBox;
-  if (sel) sel.visible = false;
   let blob;
   try {
+    if (walking) { V3.walk = false; buildBuilding(); }
+    cam.aspect = w / h;
+    // keep the user's orbit angle when there is one; otherwise the default view
+    fitCamera(cam, shownBox(), V3.framed && !walking ? V3.camera.position.clone().sub(V3.controls.target) : undefined);
+    if (sel) sel.visible = false;
     r.setPixelRatio(1); r.setSize(w, h, false); r.render(V3.scene, cam);
     blob = canvasBlob(r.domElement); // the bitmap is copied now, before the size is restored
   } finally {
+    if (walking) { V3.walk = true; buildBuilding(); }
     r.setPixelRatio(pr); r.setSize(size.x, size.y, false);
     if (sel) sel.visible = true;
     V3.needRender = true;

@@ -6679,7 +6679,7 @@ const BUILD = {
     B(g, w - 0.02, 0.06, d * 0.62, shade(c, 0.1), 0, fh + mh + 0.02, d / 2 - d * 0.31 - 0.04);
   },
   bunk(g, w, d, h, c) {
-    for (const y of [0, 1.0]) { const s = new THREE.Group(); BUILD.bed(s, w, d, 0.3, c); s.position.y = y; g.add(s); }
+    for (const y of [0, 1.0]) { const s = new THREE.Group(); (FURNITURE_OVERRIDES.bed || BUILD.bed)(s, w, d, 0.3, c); s.position.y = y; g.add(s); }
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) B(g, 0.05, h, 0.05, dk(c), sx * (w / 2 - 0.025), h / 2, sz * (d / 2 - 0.025));
     for (let i = 1; i < 5; i++) B(g, 0.03, 0.03, 0.3, dk(c), -w / 2 - 0.02, i * 0.25, d / 2 - 0.25, { ry: Math.PI / 2 });
   },
@@ -7240,17 +7240,31 @@ Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RU
             const t = (k + 0.5) / steps, px = x + dx * t, py = y + dy * t;
             const keep = k < steps && !solid(px + n[0], py + n[1]) && indoor(px + n[0] * 4, py + n[1] * 4);
             if (keep && from === null) from = k;
-            // runs under 10 cm (ends of thin lintels and mullions, jogs in the tracing) would only stud the crown
-            if (!keep && from !== null && (k - from) * L / steps < 10) from = null;
             if (!keep && from !== null) {
               const at = q => [x + dx * q / steps, y + dy * q / steps];
-              kept.push({ a: { p: at(from) }, b: { p: at(k) }, n, starts: from === 0, ends: k === steps });
+              kept.push({ a: { p: at(from) }, b: { p: at(k) }, n, starts: from === 0, ends: k === steps, short: (k - from) * L / steps < 10 });
               from = null;
             }
           }
         }
         edges.push(kept);
       }
+      /* A run under 10 cm alone (the end of a thin lintel or mullion, a stray step of the tracing) would
+       * only stud the crown, so it goes; one that links two kept runs (the end of a thin wall, a jog) stays,
+       * or the crown would have a notch there. A ring whose runs are all short has no crown to link. */
+      const E = edges.length, before = i => edges[(i + E - 1) % E], after = i => edges[(i + 1) % E];
+      for (let changed = true; changed;) {
+        changed = false;
+        edges.forEach((kept, i) => {
+          for (const r of kept) {
+            if (!r.short || r.drop) continue;
+            const linked = r.starts && before(i).some(q => q.ends && !q.drop) && r.ends && after(i).some(q => q.starts && !q.drop);
+            if (!linked) { r.drop = true; changed = true; }
+          }
+        });
+      }
+      const alone = edges.every(kept => kept.every(r => r.short || r.drop));
+      edges.forEach((kept, i) => { edges[i] = alone ? [] : kept.filter(r => !r.drop); });
       edges.forEach((kept, i) => {
         for (const r of kept) {
           if (!r.ends) continue;
@@ -7401,8 +7415,9 @@ BUILDING_PARTS.push({ name: 'windows', build(ctx) {
     box('bar', frameMat, -hw + f, hw - f, midY - b, midY + b, bo, bi);
     const panes = Math.max(2, Math.round(gw / 0.4));
     for (let p = 1; p < panes; p++) { const u = -hw + f + gw * p / panes; box('bar', frameMat, u - b, u + b, g0, g1, bo, bi); }
-    // the glass, 1 cm thick at the setback (none in the cutaway)
-    if (!cutaway) box('glass', glassMat, -hw + f, hw - f, g0, g1, -back - 0.005, -back + 0.005, false);
+    // the glass, 1 cm thick at the setback (none in the cutaway), its outer face kept 3 mm behind the
+    // bars' (on thin walls both would sit on the outer wall face and flicker)
+    if (!cutaway) box('glass', glassMat, -hw + f, hw - f, g0, g1, Math.max(-back - 0.005, bo + 0.003), -back + 0.005, false);
     // the window board: from the frame's inner face to 4 cm past the room face, 4 cm wider each side
     box('board', wallMats[1], -hw - 0.04, hw + 0.04, WIN_SILL - 0.02, WIN_SILL + 0.01, fIn, o.depth / 2 + WIN_BOARD);
   });
@@ -8303,21 +8318,25 @@ function exportJSON() { saveFile(`${slug(S.project.name)}-project-${today()}.jso
 
 /* ---------- 3D ---------- */
 /* What the 3D view shows (its scope and floor), rendered offscreen at a fixed size and framed to fit.
+ * Taken while walking, it is the overview of the walker's floor: the building is rebuilt as not walking
+ * for the render (no ceilings or daylight, the cutaway if it is on) and as walking again after.
  * The app's mode, camera and canvas are left as they were. */
 async function export3dPNG(w = 1920, h = 1080) {
   init3d(); sync3d();
   await Promise.all(rugsReady(V3.furniture));
-  const r = V3.renderer, cam = V3.camera.clone();
-  cam.aspect = w / h;
-  // keep the user's orbit angle when there is one; otherwise the default view
-  fitCamera(cam, shownBox(), V3.framed && !V3.walk ? V3.camera.position.clone().sub(V3.controls.target) : undefined);
+  const r = V3.renderer, cam = V3.camera.clone(), walking = V3.walk;
   const size = r.getSize(new THREE.Vector2()), pr = r.getPixelRatio(), sel = V3.selBox;
-  if (sel) sel.visible = false;
   let blob;
   try {
+    if (walking) { V3.walk = false; buildBuilding(); }
+    cam.aspect = w / h;
+    // keep the user's orbit angle when there is one; otherwise the default view
+    fitCamera(cam, shownBox(), V3.framed && !walking ? V3.camera.position.clone().sub(V3.controls.target) : undefined);
+    if (sel) sel.visible = false;
     r.setPixelRatio(1); r.setSize(w, h, false); r.render(V3.scene, cam);
     blob = canvasBlob(r.domElement); // the bitmap is copied now, before the size is restored
   } finally {
+    if (walking) { V3.walk = true; buildBuilding(); }
     r.setPixelRatio(pr); r.setSize(size.x, size.y, false);
     if (sel) sel.visible = true;
     V3.needRender = true;

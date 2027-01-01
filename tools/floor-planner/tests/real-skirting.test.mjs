@@ -129,22 +129,27 @@ export async function edgeBand() {
       const dir = new THREE.Vector3(dx, 0, dz), h = new THREE.Raycaster(new THREE.Vector3(x, y0 + y, z), dir, 0, 20).intersectObject(V.building, true)[0];
       return h && { d: h.distance, p: h.point, n: h.face.normal.dot(dir) };
     };
-    // from the main room, the nearest square-on wall face at least 1.7 m away with clear wall for 40 cm each side
-    const L = planner.plan[f].labels.find(l => l.dims), X = (o[0] + L.x) / 100, Z = (o[1] + L.y) / 100;
-    for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let s = -3; s <= 3; s += 0.25) {
-      const ax = X + dz * s, az = Z + dx * s;
-      const hs = [-0.4, 0, 0.4].map(k => ray(ax + dz * k, az + dx * k, 0.5, dx, dz));
-      if (!hs.every(h => h && h.n < -0.999 && h.d > 1.7 && Math.abs(h.d - hs[1].d) < 0.005)) continue;
-      // a wall with its board (not the wall under a window, which is an opening)
-      if (![-0.4, 0, 0.4].every(k => { const h = ray(ax + dz * k, az + dx * k, 0.06, dx, dz); return h && Math.abs(hs[1].d - h.d - 0.015) < 0.002; })) continue;
-      const w = hs[1].p, back = d => [w.x - dx * d, w.z - dz * d];
-      // open floor in front of it, no joinery standing there
-      const bare = d => { const [x, z] = back(d), h = new THREE.Raycaster(new THREE.Vector3(x, y0 + 1.5, z), new THREE.Vector3(0, -1, 0)).intersectObject(V.building, true)[0]; return h && h.point.y - y0 < 0.01; };
-      if (![0.028, 0.45, 1, 1.5].every(bare)) continue;
-      V.wp = { x: back(1.5)[0] * 100 - o[0], y: back(1.5)[1] * 100 - o[1] };
-      V.yaw = Math.atan2(-dx, -dz); V.pitch = -0.7; V.eye = 1.6; V.placeWalker();
-      const at = (d, y) => { const [x, z] = back(d); return [x, y0 + y, z]; };
-      return { junction: at(0.028, 0.002), floor: at(0.45, 0.002), wall: at(0, 0.4) };
+    // from a room (the main room first, then the floor's other rooms: door leaves and architraves can
+    // stand in the way of every probe from one room), the nearest square-on wall face at least 1.7 m
+    // away with clear wall for 40 cm each side
+    const labels = planner.plan[f].labels, rooms = [...labels.filter(l => l.dims), ...labels.filter(l => !l.dims)];
+    for (const L of rooms) {
+      const X = (o[0] + L.x) / 100, Z = (o[1] + L.y) / 100;
+      for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let s = -3; s <= 3; s += 0.25) {
+        const ax = X + dz * s, az = Z + dx * s;
+        const hs = [-0.4, 0, 0.4].map(k => ray(ax + dz * k, az + dx * k, 0.5, dx, dz));
+        if (!hs.every(h => h && h.n < -0.999 && h.d > 1.7 && Math.abs(h.d - hs[1].d) < 0.005)) continue;
+        // a wall with its board (not the wall under a window, which is an opening)
+        if (![-0.4, 0, 0.4].every(k => { const h = ray(ax + dz * k, az + dx * k, 0.06, dx, dz); return h && Math.abs(hs[1].d - h.d - 0.015) < 0.002; })) continue;
+        const w = hs[1].p, back = d => [w.x - dx * d, w.z - dz * d];
+        // open floor in front of it, no joinery standing there
+        const bare = d => { const [x, z] = back(d), h = new THREE.Raycaster(new THREE.Vector3(x, y0 + 1.5, z), new THREE.Vector3(0, -1, 0)).intersectObject(V.building, true)[0]; return h && h.point.y - y0 < 0.01; };
+        if (![0.028, 0.45, 1, 1.5].every(bare)) continue;
+        V.wp = { x: back(1.5)[0] * 100 - o[0], y: back(1.5)[1] * 100 - o[1] };
+        V.yaw = Math.atan2(-dx, -dz); V.pitch = -0.7; V.eye = 1.6; V.placeWalker();
+        const at = (d, y) => { const [x, z] = back(d); return [x, y0 + y, z]; };
+        return { junction: at(0.028, 0.002), floor: at(0.45, 0.002), wall: at(0, 0.4), room: L.n };
+      }
     }
     return null;
   }, GF);
@@ -155,7 +160,7 @@ export async function edgeBand() {
     V.renderer.render(V.scene, V.camera);
     const c = document.createElement('canvas'); c.width = el.width; c.height = el.height;
     const g = c.getContext('2d'); g.drawImage(el, 0, 0);
-    return Object.fromEntries(Object.entries(pts).map(([k, w]) => {
+    return Object.fromEntries(Object.entries(pts).filter(([k]) => k !== 'room').map(([k, w]) => {
       const p = new THREE.Vector3(...w).project(V.camera);
       // a strip along the junction: wide, 3 px tall, so board texture and plank seams average out
       const d = g.getImageData(Math.round((p.x + 1) / 2 * el.width) - 20, Math.round((1 - p.y) / 2 * el.height) - 1, 41, 3).data;
@@ -164,7 +169,7 @@ export async function edgeBand() {
       return [k, s / (d.length / 4)];
     }));
   }, pts);
-  assert(lum.junction < lum.wall * 0.92, `the junction (${lum.junction.toFixed(0)}) is at least 8% darker than the wall face (${lum.wall.toFixed(0)})`);
+  assert(lum.junction < lum.wall * 0.92, `${pts.room}: the junction (${lum.junction.toFixed(0)}) is at least 8% darker than the wall face (${lum.wall.toFixed(0)})`);
   assert(lum.junction < lum.floor * 0.92, `and than the floor away from the wall (${lum.floor.toFixed(0)})`);
   assert.equal(errors.join('\n'), '', 'page errors');
 }

@@ -78,17 +78,31 @@
             const t = (k + 0.5) / steps, px = x + dx * t, py = y + dy * t;
             const keep = k < steps && !solid(px + n[0], py + n[1]) && indoor(px + n[0] * 4, py + n[1] * 4);
             if (keep && from === null) from = k;
-            // runs under 10 cm (ends of thin lintels and mullions, jogs in the tracing) would only stud the crown
-            if (!keep && from !== null && (k - from) * L / steps < 10) from = null;
             if (!keep && from !== null) {
               const at = q => [x + dx * q / steps, y + dy * q / steps];
-              kept.push({ a: { p: at(from) }, b: { p: at(k) }, n, starts: from === 0, ends: k === steps });
+              kept.push({ a: { p: at(from) }, b: { p: at(k) }, n, starts: from === 0, ends: k === steps, short: (k - from) * L / steps < 10 });
               from = null;
             }
           }
         }
         edges.push(kept);
       }
+      /* A run under 10 cm alone (the end of a thin lintel or mullion, a stray step of the tracing) would
+       * only stud the crown, so it goes; one that links two kept runs (the end of a thin wall, a jog) stays,
+       * or the crown would have a notch there. A ring whose runs are all short has no crown to link. */
+      const E = edges.length, before = i => edges[(i + E - 1) % E], after = i => edges[(i + 1) % E];
+      for (let changed = true; changed;) {
+        changed = false;
+        edges.forEach((kept, i) => {
+          for (const r of kept) {
+            if (!r.short || r.drop) continue;
+            const linked = r.starts && before(i).some(q => q.ends && !q.drop) && r.ends && after(i).some(q => q.starts && !q.drop);
+            if (!linked) { r.drop = true; changed = true; }
+          }
+        });
+      }
+      const alone = edges.every(kept => kept.every(r => r.short || r.drop));
+      edges.forEach((kept, i) => { edges[i] = alone ? [] : kept.filter(r => !r.drop); });
       edges.forEach((kept, i) => {
         for (const r of kept) {
           if (!r.ends) continue;

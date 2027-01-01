@@ -462,7 +462,7 @@ const BUILD = {
     B(g, w - 0.02, 0.06, d * 0.62, shade(c, 0.1), 0, fh + mh + 0.02, d / 2 - d * 0.31 - 0.04);
   },
   bunk(g, w, d, h, c) {
-    for (const y of [0, 1.0]) { const s = new THREE.Group(); BUILD.bed(s, w, d, 0.3, c); s.position.y = y; g.add(s); }
+    for (const y of [0, 1.0]) { const s = new THREE.Group(); (FURNITURE_OVERRIDES.bed || BUILD.bed)(s, w, d, 0.3, c); s.position.y = y; g.add(s); }
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) B(g, 0.05, h, 0.05, dk(c), sx * (w / 2 - 0.025), h / 2, sz * (d / 2 - 0.025));
     for (let i = 1; i < 5; i++) B(g, 0.03, 0.03, 0.3, dk(c), -w / 2 - 0.02, i * 0.25, d / 2 - 0.25, { ry: Math.PI / 2 });
   },

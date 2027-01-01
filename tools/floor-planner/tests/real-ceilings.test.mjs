@@ -208,30 +208,39 @@ export async function noCeilingOverCourtyard() {
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
-// Runs shorter than 10 cm (the ends of thin lintels and mullions, jogs in the tracing) get no cornice.
+// A cornice run shorter than 10 cm on its own (the end of a thin lintel or mullion, a stray step of the
+// tracing) is left out; one linking two kept runs (the end of a thin wall, a jog) stays, so the crown has
+// no notches and its corners stay mitred.
 export async function noCorniceStubs() {
   const { page, errors } = await open3d();
   await toggleWalk(page);
   const n = await page.evaluate(() => planner.plan.length);
+  let links = 0;
   for (let f = 0; f < n; f++) {
     await page.evaluate(f => { planner.state.view.floor = f; planner.v3.dirtyBuild = true; planner.v3.needRender = true; }, f);
     await rebuilt(page);
     const r = await page.evaluate(() => {
       const F = planner.plan[planner.state.view.floor], low = F.ceil / 100 - 0.08;
-      let edges = 0; const stubs = [];
+      const lows = [];
       planner.v3.building.traverse(o => {
         const p = o.isMesh && o.geometry.attributes.position; if (!p) return;
         // the cornice's lowest edges lie along the wall face, 8 cm under the ceiling
         for (let i = 0; i < p.count; i += 3) for (const [a, b] of [[i, i + 1], [i + 1, i + 2], [i + 2, i]]) {
           if (Math.abs(p.getY(a) - low) > 1e-4 || Math.abs(p.getY(b) - low) > 1e-4) continue;
           const L = Math.hypot(p.getX(a) - p.getX(b), p.getZ(a) - p.getZ(b));
-          if (L > 0.001) { edges++; if (L < 0.095) stubs.push(+L.toFixed(3)); }
+          if (L > 0.001) lows.push({ a: [p.getX(a), p.getZ(a)], b: [p.getX(b), p.getZ(b)], L });
         }
       });
-      return { edges, stubs };
+      // a short run's two ends must each meet another run's end
+      const meets = (e, q) => lows.some(o => o !== e && [o.a, o.b].some(v => Math.hypot(v[0] - q[0], v[1] - q[1]) < 1e-3));
+      const short = lows.filter(e => e.L < 0.095), stubs = short.filter(e => !meets(e, e.a) || !meets(e, e.b));
+      return { edges: lows.length, links: short.length, stubs: stubs.map(e => +e.L.toFixed(3)) };
     });
     assert(r.edges > 10, `floor ${f}: cornice edges found: ${r.edges}`);
     assert.equal(r.stubs.length, 0, `floor ${f}: cornice stubs ${r.stubs.slice(0, 8)}`);
+    links += r.links;
   }
+  // the short links are there (42 across the floors: thin-wall ends and jogs)
+  assert(links >= 20, `short runs linking kept runs: ${links}`);
   assert.equal(errors.join('\n'), '', 'page errors');
 }

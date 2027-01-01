@@ -79,8 +79,9 @@ BUILDING_PARTS.push({ name: 'windows', build(ctx) {
     box('bar', frameMat, -hw + f, hw - f, midY - b, midY + b, bo, bi);
     const panes = Math.max(2, Math.round(gw / 0.4));
     for (let p = 1; p < panes; p++) { const u = -hw + f + gw * p / panes; box('bar', frameMat, u - b, u + b, g0, g1, bo, bi); }
-    // the glass, 1 cm thick at the setback (none in the cutaway)
-    if (!cutaway) box('glass', glassMat, -hw + f, hw - f, g0, g1, -back - 0.005, -back + 0.005, false);
+    // the glass, 1 cm thick at the setback (none in the cutaway), its outer face kept 3 mm behind the
+    // bars' (on thin walls both would sit on the outer wall face and flicker)
+    if (!cutaway) box('glass', glassMat, -hw + f, hw - f, g0, g1, Math.max(-back - 0.005, bo + 0.003), -back + 0.005, false);
     // the window board: from the frame's inner face to 4 cm past the room face, 4 cm wider each side
     box('board', wallMats[1], -hw - 0.04, hw + 0.04, WIN_SILL - 0.02, WIN_SILL + 0.01, fIn, o.depth / 2 + WIN_BOARD);
   });
