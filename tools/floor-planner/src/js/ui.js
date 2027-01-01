@@ -761,7 +761,7 @@ function customDialog() {
 }
 
 function shortcutsDialog() {
-  const k = [['Select / pan / measure / note', 'V H M N'], ['Pan while held', 'Space'], ['Select next / previous piece', ']  ·  ['], ['Rotate 90°', 'R  ·  Shift R'], ['Move', 'Arrows  ·  Shift = 10 cm'], ['Duplicate', '⌘/Ctrl D'], ['Copy / paste', '⌘/Ctrl C  V'], ['Undo / redo', '⌘/Ctrl Z  ·  Shift ⌘/Ctrl Z'], ['Select all on floor', '⌘/Ctrl A'], ['Delete', 'Delete / Backspace'], ['Lock', 'K'], ['Floors', '1 – 5  ·  PgUp PgDn'], ['Walk (3D)', 'W A S D  ·  ← → turn  ·  Q E eye height'], ['Plan / split / 3D', '` cycles'], ['Zoom', '+  −  ·  0 to fit'], ['Grid / snap / clearance', 'G  S  C'], ['Distances / labels / original', 'D  L  O'], ['Bypass snapping', 'Hold Alt while dragging'], ['Rotate in 45° steps', 'Hold Shift on the round handle'], ['Command palette', '⌘/Ctrl K']];
+  const k = [['Select / pan / measure / note', 'V H M N'], ['Pan while held', 'Space'], ['Select next / previous piece', ']  ·  ['], ['Rotate 90°', 'R  ·  Shift R'], ['Move', 'Arrows  ·  Shift = 10 cm'], ['Duplicate', '⌘/Ctrl D'], ['Copy / paste', '⌘/Ctrl C  V'], ['Undo / redo', '⌘/Ctrl Z  ·  Shift ⌘/Ctrl Z'], ['Select all on floor', '⌘/Ctrl A'], ['Delete', 'Delete / Backspace'], ['Lock', 'K'], ['Floors', '1 – 5  ·  PgUp PgDn (not while walking)'], ['Walk (3D)', 'W A S D  ·  ← → turn  ·  Q E or PgUp PgDn eye height'], ['Plan / split / 3D', '` cycles'], ['Zoom', '+  −  ·  0 to fit'], ['Grid / snap / clearance', 'G  S  C'], ['Distances / labels / original', 'D  L  O'], ['Bypass snapping', 'Hold Alt while dragging'], ['Rotate in 45° steps', 'Hold Shift on the round handle'], ['Command palette', '⌘/Ctrl K']];
   openModal('Shortcuts and tips', `<div class="kbd">${k.map(([a, b]) => `<div><span>${a}</span><kbd>${b}</kbd></div>`).join('')}</div>
   <h3 style="font-size:13px;margin:18px 0 6px">How to use it</h3><div class="about">
   <p>Drag pieces from <b>My furniture</b> or the <b>Library</b> onto the plan. Drag to move, use the round handle to rotate and the square handles to resize. Pieces snap to walls, to the 5 cm grid and into line with each other.</p>
@@ -842,8 +842,12 @@ function bindKeys() {
       }
       return;
     }
+    // keys a focused control handles itself (also while walking: Space on the Walk button, arrows on tabs)
+    if ((e.key === ' ' || e.key === 'Enter') && e.target.closest && e.target.closest(CONTROLS)) return;
+    if (ARROW_KEYS.includes(e.key) && e.target.closest && e.target.closest(ARROW_CONTROLS)) return;
+    // Esc ends a walk in any view (in Plan only there is no Walk button)
+    if (V3.walk && e.key === 'Escape') { setWalk(false); return; }
     if (V3.walk && V3.visible) {
-      if (e.key === 'Escape') { setWalk(false); return; }
       if (/^[1-5]$/.test(e.key)) { setFloor(+e.key - 1); return; }
       // any key stops a glide; the walking keys are held
       cancelGlide();
@@ -858,9 +862,7 @@ function bindKeys() {
     if (mod && k === 'c') { const sel = selectedItems(); if (sel.length) { S.clipboard = JSON.stringify(sel); toast(`Copied ${sel.length} ${sel.length === 1 ? 'piece' : 'pieces'}`); } return; }
     if (mod && k === 'v') { if (S.clipboard) { const src = JSON.parse(S.clipboard); change('Paste', () => { const [cx, cy] = viewCentre(); const ax = src.reduce((a, i) => a + i.x, 0) / src.length, ay = src.reduce((a, i) => a + i.y, 0) / src.length; const c = src.map(i => ({ ...i, id: uid('i'), f: S.view.floor, x: round1(i.x - ax + cx), y: round1(i.y - ay + cy) })); layout().items.push(...c); S.sel = new Set(c.map(i => i.id)); }); } return; }
     if (mod) return;
-    // keys a focused control handles itself; Delete is left only to text fields (the typing check above)
-    if ((e.key === ' ' || e.key === 'Enter') && e.target.closest && e.target.closest(CONTROLS)) return;
-    if (ARROW_KEYS.includes(e.key) && e.target.closest && e.target.closest(ARROW_CONTROLS)) return;
+    // Delete is left only to text fields (the typing check above)
     if (e.key === ' ') { spaceDown = true; $('plan').classList.add('panning'); e.preventDefault(); return; }
     if (e.key === 'Escape' && !$('layoutMenu').hidden) { toggleMenu(false, true); return; }
     if (e.key === 'Escape' && !$('moreMenu').hidden) { moreMenu(false, true); return; }
@@ -890,6 +892,22 @@ function bindKeys() {
     if (e.key === ' ') { spaceDown = false; $('plan').classList.remove('panning'); }
   });
   addEventListener('blur', () => { V3.keys.clear(); spaceDown = false; });
+}
+
+/* Go to room. The browser fires change for the arrows and type-ahead on the closed menu, so those
+ * only browse the rooms (every room stays reachable, a walk key never teleports); Enter or a pick from
+ * the list walks there. After a choice the menu gives up focus, so WASD and the arrows reach the
+ * walker; left without a choice it goes back to its prompt. */
+function bindRoomGo() {
+  const el = $('roomGo'); let browsing = false;
+  const go = () => { const v = el.value; el.value = ''; el.blur(); if (v !== '') goToRoom(+v); };
+  el.addEventListener('keydown', e => {
+    if (e.key === 'Enter') { e.preventDefault(); go(); return; }
+    // the change these keys cause is dispatched while the key is handled, before this timeout
+    if ((e.key.length === 1 && e.key !== ' ') || /^(Arrow|Home$|End$|Page)/.test(e.key)) { browsing = true; setTimeout(() => { browsing = false; }); }
+  });
+  el.addEventListener('change', () => { if (!browsing) go(); });
+  el.addEventListener('blur', () => { el.value = ''; });
 }
 
 /* ---------- wiring ---------- */
@@ -951,9 +969,8 @@ function bindUI() {
   $('cutawayBtn').onclick = () => { V3.cutaway = !V3.cutaway; $('cutawayBtn').setAttribute('aria-pressed', String(V3.cutaway)); mark3d(true); };
   $('walkBtn').onclick = () => setWalk(!V3.walk);
   $('frameBtn').onclick = () => { if (V3.walk) setWalk(false); frame3d(); };
-  // after a choice the menu gives up focus, so WASD and the arrows reach the walker
-  $('roomGo').onchange = e => { const v = e.target.value; e.target.value = ''; e.target.blur(); if (v !== '') goToRoom(+v); };
+  bindRoomGo();
   bindInspector(); bindDivider(); bindLayoutMenu(); bindModal(); bindKeys();
   for (const b of document.querySelectorAll('[data-toggle]')) b.setAttribute('aria-pressed', String(!!S.view[b.dataset.toggle]));
-  $('legend').innerHTML = `<span><i style="background:transparent;border:2px dashed var(--bad)"></i>Fit issue</span><span><i style="background:repeating-linear-gradient(45deg,#3c8dbc55 0 2px,transparent 2px 5px);border:1px dashed #3c8dbc"></i>Space needed</span><span><i style="background:#1f6f8b"></i>Distance</span>`;
+  $('legend').innerHTML = `<span><i style="background:transparent;border:2px dashed var(--bad)"></i>Fit issue</span><span><i style="background:repeating-linear-gradient(45deg,#3c8dbc55 0 2px,transparent 2px 5px);border:1px dashed #3c8dbc"></i>Space needed</span><span><i style="background:var(--measure)"></i>Distance</span>`;
 }

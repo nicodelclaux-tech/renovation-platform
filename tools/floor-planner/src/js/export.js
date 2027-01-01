@@ -116,7 +116,7 @@ async function exportPDF() {
       if (e.it) {
         if (y + 58 > yMax) break;
         const it = e.it, iss = fitIssues(it);
-        g.fillStyle = def(it.ref).color; g.fillRect(x, y - 15, 16, 16); g.strokeStyle = P.label; g.lineWidth = 1; g.strokeRect(x, y - 15, 16, 16);
+        g.fillStyle = P.piece; g.fillRect(x, y - 15, 16, 16); g.strokeStyle = P.pieceLine; g.lineWidth = 1; g.strokeRect(x, y - 15, 16, 16);
         g.fillStyle = P.label; g.font = '700 19px Manrope, Helvetica, sans-serif'; g.fillText(fitText(g, itemName(it), colW - 30), x + 28, y);
         g.fillStyle = iss.length ? P.warning : P.sub; g.font = '500 16px Manrope, Helvetica, sans-serif';
         g.fillText(fitText(g, `${it.w} × ${it.d} cm${iss.length ? ' · ' + iss[0].t : ''}`, colW - 30), x + 28, y + 24);

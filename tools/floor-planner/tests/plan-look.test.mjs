@@ -142,18 +142,20 @@ export async function exportsUseTheLightLookWithoutYellow() {
     host.remove(); return [...new Set(out)];
   }, svg);
   assert.equal(r.filter(x => x !== 'line/#3b332c').join(), '#f7f3ec/#3b332c', 'exported pieces are neutral line drawings');
-  // nothing painted on the PDF pages is yellow or amber (the header bar, text, rules), apart from the
-  // schedule's 16 px swatches, which show each piece's own catalogue colour
+  // nothing painted on the PDF pages is yellow or amber (the header bar, text, rules, the schedule's
+  // swatches), and the swatches are the neutral piece fill and outline, not catalogue colours
   const painted = await page.evaluate(async () => {
-    const seen = new Set(), P = CanvasRenderingContext2D.prototype, fr = P.fillRect, ft = P.fillText;
-    P.fillRect = function (x, y, w, h) { if (!(w === 16 && h === 16)) seen.add(this.fillStyle); return fr.apply(this, arguments); };
+    const seen = new Set(), sw = new Set(), P = CanvasRenderingContext2D.prototype, fr = P.fillRect, ft = P.fillText, sr = P.strokeRect;
+    P.fillRect = function (x, y, w, h) { seen.add(this.fillStyle); if (w === 16 && h === 16) sw.add('fill ' + this.fillStyle); return fr.apply(this, arguments); };
+    P.strokeRect = function (x, y, w, h) { if (w === 16 && h === 16) sw.add('stroke ' + this.strokeStyle); return sr.apply(this, arguments); };
     P.fillText = function () { seen.add(this.fillStyle); return ft.apply(this, arguments); };
     await planner.exportPDF();
-    P.fillRect = fr; P.fillText = ft;
-    return [...seen];
+    P.fillRect = fr; P.fillText = ft; P.strokeRect = sr;
+    return { seen: [...seen], swatches: [...sw].sort() };
   });
-  assert(painted.length > 3, 'PDF pages painted');
-  assert.equal(painted.filter(c => yellowHexes(String(c)).length).join(), '', 'no yellow or amber painted on the PDF pages');
+  assert(painted.seen.length > 3, 'PDF pages painted');
+  assert.equal(painted.seen.filter(c => yellowHexes(String(c)).length).join(), '', 'no yellow or amber painted on the PDF pages');
+  assert.equal(painted.swatches.join(), 'fill #f7f3ec,stroke #3b332c', 'schedule swatches are the neutral piece fill and outline');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 

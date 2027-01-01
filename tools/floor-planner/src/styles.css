@@ -265,10 +265,10 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 /* plan elements */
 #lyLabels,#lyClear,.selbox,.hoverbox,.marquee,.guide,.dim,.lockmark{pointer-events:none}
 /* the walker (3D walk) on the plan: dot to drag, view cone, rim handle to turn; room names walk there */
-.walker .wcone{fill:rgba(31,111,139,.16);stroke:#1f6f8b;stroke-width:1px;vector-effect:non-scaling-stroke;pointer-events:none}
-.walker .wrim{stroke:#1f6f8b;stroke-width:1px;stroke-dasharray:3 3;vector-effect:non-scaling-stroke;pointer-events:none}
-.walker .wdot{fill:#1f6f8b;stroke:#fff;cursor:grab}
-.walker .wturn{fill:#fff;stroke:#1f6f8b;stroke-width:2px;vector-effect:non-scaling-stroke;cursor:grab}
+.walker .wcone{fill:color-mix(in srgb,var(--measure) 16%,transparent);stroke:var(--measure);stroke-width:1px;vector-effect:non-scaling-stroke;pointer-events:none}
+.walker .wrim{stroke:var(--measure);stroke-width:1px;stroke-dasharray:3 3;vector-effect:non-scaling-stroke;pointer-events:none}
+.walker .wdot{fill:var(--measure);stroke:#fff;cursor:grab}
+.walker .wturn{fill:#fff;stroke:var(--measure);stroke-width:2px;vector-effect:non-scaling-stroke;cursor:grab}
 .plan.walking #lyLabels [data-room]{pointer-events:auto;cursor:pointer}
 .measure .mhit{pointer-events:stroke}
 .item .hit{cursor:move}

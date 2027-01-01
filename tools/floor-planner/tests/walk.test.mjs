@@ -412,3 +412,125 @@ export async function fullWallsAndFloorChange() {
   assert(Math.abs(await top() - 2.6) < 0.01, 'full-height walls on the new floor');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
+
+// 9. Go to room: the arrows and type-ahead only browse the menu (the browser fires change for them),
+//    so every room can be reached by keyboard; Enter or a pick walks there and gives up the focus.
+export async function goToRoomByKeyboard() {
+  const { page, errors } = await walking();
+  const rooms = await page.evaluate(() => [...document.querySelectorAll('#roomGo option')].filter(o => o.value).map(o => ({ v: o.value, name: o.textContent })));
+  assert(rooms.length >= 3, 'three rooms or more on the floor');
+  const poly = v => page.evaluate(v => planner.v3.roomList(planner.state.view.floor).find(r => r.i === +v).poly, v);
+  await pose(page, 330, 988, 0); await settle(page, 100);
+  const s0 = await state(page);
+  await page.focus('#roomGo');
+  await page.keyboard.press('ArrowDown'); await settle(page, 150);
+  await page.keyboard.press('ArrowDown'); await settle(page, 150);
+  const mid = await page.evaluate(() => ({ focus: document.activeElement.id, value: document.getElementById('roomGo').value }));
+  const s1 = await state(page);
+  assert(Math.hypot(s1.x - s0.x, s1.y - s0.y) < 0.01, 'browsing with the arrows does not walk');
+  assert.equal(mid.focus, 'roomGo', 'the menu keeps the focus while browsing');
+  assert.equal(mid.value, rooms[1].v, `two presses reach the 2nd room (${rooms[1].name})`);
+  await page.keyboard.press('ArrowDown'); await settle(page, 150);
+  assert.equal(await page.inputValue('#roomGo'), rooms[2].v, 'and a third the 3rd');
+  // Enter walks there and releases the focus
+  await page.keyboard.press('Enter'); await settle(page, 300);
+  const s2 = await state(page);
+  assert(pointInPoly(s2.x, s2.y, await poly(rooms[2].v)), `Enter walks to ${rooms[2].name}: ${s2.x.toFixed(0)}, ${s2.y.toFixed(0)}`);
+  assert(await page.evaluate(() => document.activeElement.id !== 'roomGo' && document.getElementById('roomGo').value === ''), 'menu blurred and reset after Enter');
+  // a letter on the focused menu never teleports (type-ahead picks a room starting with it)
+  await pose(page, 330, 988, 0); await settle(page, 100);
+  const s3 = await state(page);
+  await page.focus('#roomGo');
+  for (const k of ['h', 'r', 't', 'o', 'w', 'a', 's', 'd', 'q', 'e']) { await page.keyboard.press(k); await settle(page, 60); }
+  await settle(page, 200);
+  const s4 = await state(page);
+  assert(Math.hypot(s4.x - s3.x, s4.y - s3.y) < 0.01 && s4.eye === s3.eye, 'letters on the menu never walk');
+  assert.equal(await page.evaluate(() => document.activeElement.id), 'roomGo', 'the menu keeps the focus');
+  // a pick (what a mouse choice fires) walks there and releases the focus
+  await page.selectOption('#roomGo', rooms[1].v); await settle(page, 300);
+  const s5 = await state(page);
+  assert(pointInPoly(s5.x, s5.y, await poly(rooms[1].v)), `a pick walks to ${rooms[1].name}: ${s5.x.toFixed(0)}, ${s5.y.toFixed(0)}`);
+  assert(await page.evaluate(() => document.activeElement.id !== 'roomGo'), 'menu blurred after a pick');
+  // browsing and leaving without a choice puts the menu back to its prompt
+  await page.focus('#roomGo'); await page.keyboard.press('ArrowDown'); await page.locator('#view3d').focus(); await settle(page, 100);
+  assert.equal(await page.inputValue('#roomGo'), '', 'menu back to its prompt after leaving it');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 10. In Plan-only view a walk can still end (Esc) and room names still move the walker.
+export async function walkInPlanOnly() {
+  const { page, errors } = await walking();
+  await page.click('[data-mode="2d"]'); await settle(page, 300);
+  assert(await page.evaluate(() => !planner.v3.visible && planner.v3.walk), 'Plan only, still walking');
+  const hall = await page.evaluate(() => { const f = planner.state.view.floor, li = planner.plan[f].labels.findIndex(l => l.n === 'Hall'); return { li, poly: planner.v3.roomList(f).find(r => r.i === li).poly }; });
+  await page.locator(`#lyLabels [data-room="${hall.li}"]`).click();
+  await settle(page, 1000);
+  const s = await page.evaluate(() => { const g = document.querySelector('#lyWalk .walker'); return { wp: { ...planner.v3.wp }, t: g && g.getAttribute('transform'), glide: !!planner.v3.glide }; });
+  assert(pointInPoly(s.wp.x, s.wp.y, hall.poly), `the walker is in the hall within a second: ${s.wp.x.toFixed(0)}, ${s.wp.y.toFixed(0)} (gliding: ${s.glide})`);
+  assert(s.t && s.t.startsWith(`translate(${Math.round(s.wp.x * 10) / 10} ${Math.round(s.wp.y * 10) / 10})`), 'the marker moved with it: ' + s.t);
+  await page.locator('#plan').focus().catch(() => {});
+  await page.keyboard.press('Escape'); await settle(page, 200);
+  assert.equal(await page.evaluate(() => planner.v3.walk), false, 'Esc ends the walk in Plan only');
+  assert.equal(await page.evaluate(() => !!document.querySelector('#lyWalk .walker')), false, 'and the marker goes');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 11. While walking, Space on a focused button acts on it (the Walk button turns the walk off) and the
+//     arrows on the library tabs move between tabs, not the walker.
+export async function controlsKeepTheirKeysWhileWalking() {
+  const { page, errors } = await walking();
+  await page.focus('#walkBtn');
+  await page.keyboard.press(' '); await settle(page, 300);
+  assert.equal(await page.evaluate(() => planner.v3.walk), false, 'Space on the Walk button ends the walk');
+  await page.keyboard.press(' '); await settle(page, 400);
+  assert.equal(await page.evaluate(() => planner.v3.walk), true, 'and starts it again');
+  const s0 = await state(page);
+  const tab = page.locator('[data-lib]').first();
+  if (await tab.isVisible()) {
+    await tab.focus();
+    await page.keyboard.down('ArrowUp'); await settle(page, 400); await page.keyboard.up('ArrowUp');
+    await page.keyboard.press('ArrowRight'); await settle(page, 300);
+    const s1 = await state(page);
+    assert(Math.hypot(s1.x - s0.x, s1.y - s0.y) < 0.01 && s1.yaw === s0.yaw, 'arrows on a tab do not walk');
+    assert(await page.evaluate(() => document.activeElement.matches('[data-lib]') && document.activeElement !== document.querySelector('[data-lib]')), 'ArrowRight moved to the next tab');
+  }
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 12. The walker marker and the Distance legend use the --measure token; in dark mode it keeps 3:1
+//     against the dark plan.
+export async function walkerColourFollowsTheme() {
+  for (const colorScheme of ['light', 'dark']) {
+    const { page, errors, browser } = await open({ colorScheme });
+    await page.click('#walkBtn'); await settle(page, 500);
+    const r = await page.evaluate(() => {
+      const probe = document.createElement('i'); probe.style.color = 'var(--measure)'; document.body.append(probe);
+      const measure = getComputedStyle(probe).color; probe.remove();
+      const q = s => getComputedStyle(document.querySelector(s));
+      const legend = [...document.querySelectorAll('#legend i')].map(i => i.getAttribute('style') || '');
+      return { measure, dot: q('#lyWalk .wdot').fill, rim: q('#lyWalk .wrim').stroke, cone: q('#lyWalk .wcone').stroke, turn: q('#lyWalk .wturn').stroke, legend, bg: getComputedStyle(document.body).backgroundColor };
+    });
+    for (const k of ['dot', 'rim', 'cone', 'turn']) assert.equal(r[k], r.measure, `${colorScheme}: walker ${k} uses --measure`);
+    assert(r.legend.some(s => s.includes('var(--measure)')), `${colorScheme}: the Distance legend swatch uses --measure`);
+    const lum = c => { const v = c.match(/\d+(\.\d+)?/g).slice(0, 3).map(x => { x = x / 255; return x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4; }); return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2]; };
+    const plan = colorScheme === 'dark' ? ['rgb(23,21,18)', 'rgb(33,29,25)'] : ['rgb(243,238,230)', 'rgb(251,248,243)'];
+    for (const bg of plan) { const a = lum(r.measure), b = lum(bg), cr = (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05); assert(cr >= 3, `${colorScheme}: walker ${r.measure} on ${bg} is ${cr.toFixed(2)}:1`); }
+    assert.equal(errors.join('\n'), '', 'page errors');
+    await browser.close();
+  }
+}
+
+// 13. The shortcut help says what PgUp / PgDn do while walking (eye height, not floors).
+export async function walkShortcutsDocumented() {
+  const { page, errors } = await open();
+  await page.keyboard.press('?'); await settle(page, 200);
+  const txt = (await page.evaluate(() => [...document.querySelectorAll('#modal .kbd > div')].map(d => d.textContent.replace(/\s+/g, ' ')))).join('\n');
+  assert(/Floors[^\n]*PgUp[^\n]*not while walking/i.test(txt), 'shortcuts: floors on PgUp/PgDn except while walking');
+  assert(/Walk[^\n]*Q E[^\n]*PgUp PgDn[^\n]*eye height/i.test(txt), 'shortcuts: Q E and PgUp PgDn change eye height while walking');
+  const help = await page.evaluate(() => document.getElementById('walkHelp').textContent);
+  assert(/PgUp/.test(help), 'walk help mentions PgUp / PgDn: ' + help);
+  const { readFileSync } = await import('node:fs');
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  assert(/PgUp \/ PgDn[^.]*while walking[^.]*eye height/i.test(readme.replace(/\s+/g, ' ')), 'README explains PgUp / PgDn while walking');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}

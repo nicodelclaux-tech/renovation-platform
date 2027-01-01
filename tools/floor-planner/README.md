@@ -23,7 +23,8 @@ three.js included, is inside the file. Work is saved in the browser.
   view. Drag the divider between the panes (or focus it and use the arrow keys)
   to share the width between 25 % and 75 %; double-click it for 50 / 50. The
   view and the divider position are remembered in this browser.
-  Floors are 1 – 5 or PgUp / PgDn; press ? for every shortcut.
+  Floors are 1 – 5 or PgUp / PgDn (while walking, PgUp / PgDn and Q / E change
+  the eye height instead); press ? for every shortcut.
 - **Selection card.** A selected piece, note or measurement gets a small card
   beside it on the plan: name, width / depth / height, rotation, where the size
   comes from, duplicate and remove; *More* has position, floor, clear space,

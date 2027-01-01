@@ -162,7 +162,11 @@ function resize3d() {
 
 function loop3d(t) {
   requestAnimationFrame(loop3d);
-  if (!V3.visible) { V3.lastT = t; return; }
+  if (!V3.visible) {
+    // a glide (a room name clicked on the plan) goes on in Plan only: the marker moves, nothing renders
+    if (V3.walk && V3.glide) walkStep(Math.min(0.1, (t - V3.lastT) / 1000));
+    V3.lastT = t; return;
+  }
   sync3d();
   // never mid-drag: the drag ray comes from this camera (the re-frame waits for the release)
   if (V3.wantFrame && !V3.walk && !V3.drag) frame3d();
