@@ -372,9 +372,13 @@ export async function keysIgnoredInFields() {
   assert(Math.hypot(s2.x - s2a.x, s2.y - s2a.y) < 0.01 && s2.yaw === s2a.yaw && s2.eye === s2a.eye, 'no walking while a select is focused');
   assert.equal(await page.evaluate(() => document.activeElement.id), 'fFloor', 'the select kept focus');
   assert.equal(await page.evaluate(id => planner.layout().items.find(i => i.id === id).f, sofa.id), sofa.f, 'and its value');
-  // after a choice the select gives up focus, and W walks
+  // after a change the select gives up focus itself (the empty choice walks nowhere, so nothing
+  // else moves the focus)
+  await page.focus('#roomGo');
+  await page.selectOption('#roomGo', ''); await settle(page, 200);
+  assert(await page.evaluate(() => document.activeElement.id !== 'roomGo'), 'the select is blurred after a change');
+  // and after a choice of room, W walks
   await page.selectOption('#roomGo', { label: 'Hall' }); await settle(page, 300);
-  assert(await page.evaluate(() => document.activeElement !== document.getElementById('roomGo')), 'the select is blurred after a change');
   const a = await state(page);
   await page.keyboard.down('w'); await settle(page, 800); await page.keyboard.up('w'); await settle(page, 300);
   const b = await state(page);
