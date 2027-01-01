@@ -39,7 +39,8 @@ function isDark() {
 }
 /* Plan styles. On screen (`screen`) piece lines keep one pixel width at any zoom; in the exports they
  * are in centimetres, so they scale with the drawing. Pieces (.ib.piece) are line drawings: every
- * part takes the neutral fill and a thin line, the outline darker than the inner detail. Rugs keep a
+ * part takes the neutral fill and a thin line; the silhouette parts icons.js marks .ol are darker
+ * than the inner detail (outline strokes 1 px, or a line-only part's own width, e.g. screen panels). Rugs keep a
  * faint tint of their own colour so they read as rugs under the furniture; keep-clear zones a hatch. */
 function planCss(p, screen = false) {
   const w = (px, cm) => screen ? `stroke-width:${px}px;vector-effect:non-scaling-stroke` : `stroke-width:${cm}px`;
@@ -50,12 +51,14 @@ function planCss(p, screen = false) {
 .gm{stroke:${p.grid}}.gM{stroke:${p.gridMajor}}.paper{fill:${p.paper}}
 .il{font:700 9px Manrope,system-ui,sans-serif;text-anchor:middle;paint-order:stroke;stroke-linejoin:round;fill:${p.label};stroke:${p.piece}}
 .ib.piece [fill]:not([fill=none]){fill:${p.piece}}
-.ib.piece *{stroke:${p.pieceDetail};${w(0.6, 0.7)};stroke-linejoin:round}
-.ib.piece>:not(g):first-child,.ib.piece>g:first-child>:first-child{stroke:${p.pieceLine};${w(1, 1.2)}}
-.ib.rug [fill]:not([fill=none]){fill-opacity:.2}
+.ib.piece *{stroke:${p.pieceDetail};stroke-linejoin:round}
+.ib.piece :not(line.ol){${w(0.6, 0.7)}}
+.ib.piece .ol{stroke:${p.pieceLine}}
+.ib.piece :not(line).ol{${w(1, 1.2)}}
+${screen ? '.ib line.ol{vector-effect:non-scaling-stroke}\n' : ''}.ib.rug [fill]:not([fill=none]){fill-opacity:.2}
 .ib.rug *{stroke:${p.pieceDetail};stroke-opacity:.6;${w(0.6, 0.7)}}
-.ib.rug>:first-child{stroke:${p.pieceLine};stroke-opacity:.45;${w(1, 1.2)}}
-.ib.zone>*{stroke:${p.accent};stroke-dasharray:6 4;${w(1, 1.2)}}`;
+.ib.rug .ol{stroke:${p.pieceLine};stroke-opacity:.45;${w(1, 1.2)}}
+.ib.zone .ol{stroke:${p.accent};stroke-dasharray:6 4;${w(1, 1.2)}}`;
 }
 function planDefs(p) {
   return `<pattern id="pPlank" width="120" height="14" patternUnits="userSpaceOnUse"><rect width="120" height="14" class="pb"/><path d="M0 13.5H120M38 0V14M98 0V14" class="pl" stroke-width=".7" fill="none"/></pattern>

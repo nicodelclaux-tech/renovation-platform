@@ -12,8 +12,7 @@ const PIECES = () => {
   for (const g of document.querySelectorAll('#lyItems .item')) {
     const body = g.querySelector('.ib');
     const kind = body.classList.contains('rug') ? 'rug' : body.classList.contains('zone') ? 'zone' : 'piece';
-    const first = body.querySelector(':scope > :not(g), :scope > g > *');
-    const cs = getComputedStyle(first);
+    const cs = getComputedStyle(body.querySelector('.ol'));
     if (kind === 'piece') {
       out.piece.push({ ref: g.dataset.id, fill: hex(cs.fill), stroke: hex(cs.stroke) });
       for (const e of body.querySelectorAll('rect,circle,ellipse,path')) { const c = getComputedStyle(e); if (c.fill !== 'none') out.detailFills.add(hex(c.fill)); }
@@ -139,10 +138,10 @@ export async function exportsUseTheLightLookWithoutYellow() {
     const host = document.createElement('div'); host.innerHTML = s; document.body.append(host);
     const hex = rgb => '#' + rgb.match(/\d+/g).slice(0, 3).map(v => (+v).toString(16).padStart(2, '0')).join('');
     const out = [];
-    for (const b of host.querySelectorAll('.ib.piece')) { const cs = getComputedStyle(b.querySelector(':scope > :not(g), :scope > g > *')); out.push(hex(cs.fill) + '/' + hex(cs.stroke)); }
+    for (const e of host.querySelectorAll('.ib.piece .ol')) { const cs = getComputedStyle(e); out.push((e.tagName === 'line' ? 'line' : hex(cs.fill)) + '/' + hex(cs.stroke)); }
     host.remove(); return [...new Set(out)];
   }, svg);
-  assert.equal(r.join(), '#f7f3ec/#3b332c', 'exported pieces are neutral line drawings');
+  assert.equal(r.filter(x => x !== 'line/#3b332c').join(), '#f7f3ec/#3b332c', 'exported pieces are neutral line drawings');
   // nothing painted on the PDF pages is yellow or amber (the header bar, text, rules), apart from the
   // schedule's 16 px swatches, which show each piece's own catalogue colour
   const painted = await page.evaluate(async () => {
@@ -156,4 +155,46 @@ export async function exportsUseTheLightLookWithoutYellow() {
   assert(painted.length > 3, 'PDF pages painted');
   assert.equal(painted.filter(c => yellowHexes(String(c)).length).join(), '', 'no yellow or amber painted on the PDF pages');
   assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+/* One piece of every catalogue shape (line-only ones included: folding screen, coat stand, office
+ * chair, bike), placed in a row on the current floor. */
+async function placeEveryShape(page) {
+  return page.evaluate(() => {
+    const refs = ['bbq', 'arclamp', 'accent', 'bath', 'bedDouble', 'bedbench', 'bike', 'bookcase', 'bunk', 'box', 'car', 'dchair', 'chaise',
+      'coatstand', 'console', 'deskCorner', 'cot', 'desk', 'fireplace', 'floorlamp', 'lounger', 'tvunit', 'floorMirror', 'nightstand',
+      'officeChair', 'ottoman', 'parasol', 'piano', 'plantL', 'radiator', 'laundry', 'hide', 'coffeeRound', 'rugL', 'screen', 'corner',
+      'loveseat', 'barstool', 'coffee', 'trolleyK', 'tv', 'tallCabinet', 'zone'];
+    const l = planner.layout(), f = planner.state.view.floor;
+    l.items = l.items.filter(i => i.f !== f);
+    refs.forEach((ref, n) => l.items.push({ id: 'sh' + n, ref, f, x: 150 + (n % 8) * 260, y: 150 + Math.floor(n / 8) * 300, w: 120, d: 80, h: 80, rot: 0, link: '', notes: '', locked: false }));
+    planner.renderAll();
+    return refs;
+  });
+}
+/* For each drawn piece: its kind, how many silhouette (.ol) parts it has and the distinct strokes of those. */
+const OUTLINES = root => [...root.querySelectorAll('.item, .ib')].filter(g => g.classList.contains('ib')).map(b => {
+  const hex = rgb => rgb === 'none' ? 'none' : '#' + rgb.match(/\d+/g).slice(0, 3).map(v => (+v).toString(16).padStart(2, '0')).join('');
+  const ol = [...b.querySelectorAll('.ol')];
+  return { id: (b.closest('[data-id]') || b.parentElement).getAttribute('data-id'), kind: [...b.classList].find(c => c !== 'ib'), n: ol.length,
+    strokes: [...new Set(ol.map(e => hex(getComputedStyle(e).stroke)))], widths: ol.map(e => parseFloat(getComputedStyle(e).strokeWidth)) };
+});
+
+export async function everyShapeHasADarkSilhouette() {
+  for (const scheme of [['light', '#3b332c', '#9b5a3c'], ['dark', '#d9cfc2', '#d08a68']]) {
+    const [colorScheme, line, accent] = scheme;
+    const { page, errors } = await open({ colorScheme });
+    const refs = await placeEveryShape(page);
+    const rows = await page.evaluate(`(${OUTLINES})(document.getElementById('lyItems'))`);
+    assert.equal(rows.length, refs.length, 'every shape drawn');
+    const bad = rows.filter(r => r.n < 1 || r.strokes.join() !== (r.kind === 'zone' ? accent : line) || r.widths.some(w => w < 0.9));
+    assert.equal(bad.map(r => `${refs[+r.id.slice(2)]} ${JSON.stringify(r)}`).join('; '), '', `${colorScheme}: every piece has a ${line} silhouette at least 1 px wide`);
+    if (colorScheme === 'light') {
+      // the export draws the same silhouettes (always light)
+      const ex = await page.evaluate(o => { const host = document.createElement('div'); host.innerHTML = planner.floorSVG(planner.state.view.floor); document.body.append(host); const r = eval(`(${o})`)(host); host.remove(); return r; }, OUTLINES.toString());
+      const exBad = ex.filter(r => r.n < 1 || r.strokes.join() !== (r.kind === 'zone' ? accent : line));
+      assert(ex.length === refs.length && !exBad.length, `export silhouettes: ${JSON.stringify(exBad)}`);
+    }
+    assert.equal(errors.join('\n'), '', 'page errors');
+  }
 }
