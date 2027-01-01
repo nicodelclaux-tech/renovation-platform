@@ -231,3 +231,38 @@ export async function noClippedFloorAnyFloor() {
   }
   assert.equal(errors.join('\n'), '', 'page errors');
 }
+
+// 7. A floor patch stops at the first wall along its normal: on every floor, the centre line of each
+//    patch, from the window's face to (1 cm short of) its far edge, crosses no wall cell once it has
+//    reached the floor.
+export async function patchesStopAtWalls() {
+  const { page, errors } = await open();
+  await walking(page);
+  const bad = await page.evaluate(() => {
+    const V = planner.v3, part = V.parts.find(p => p.name === 'daylight'), out = [];
+    const mat = () => new THREE.MeshStandardMaterial(), wallMats = [mat(), mat()];
+    let n = 0;
+    planner.plan.forEach((F, fi) => {
+      planner.state.view.floor = fi;
+      const o = F.origin, toWorldXZ = (f, x, y) => [(o[0] + x) / 100, (o[1] + y) / 100];
+      const ctx = { fi, F, cutaway: false, walking: true, export: false, light: true, wallH: F.ceil / 100, wallMats, mat, toWorldXZ };
+      for (const m of part.build(ctx).filter(m => m.isMesh)) {
+        n++;
+        const p = m.geometry.attributes.position, at = k => [p.getX(k) * 100 - o[0], p.getZ(k) * 100 - o[1]];
+        const [a0, a1, b1, b0] = [0, 1, 2, 3].map(at), a = [(a0[0] + a1[0]) / 2, (a0[1] + a1[1]) / 2], b = [(b0[0] + b1[0]) / 2, (b0[1] + b1[1]) / 2];
+        const len = Math.hypot(b[0] - a[0], b[1] - a[1]);
+        let floor = false;
+        for (let d = 0; d < len - 1; d += 2) {
+          const c = V.cell(fi, a[0] + (b[0] - a[0]) * d / len, a[1] + (b[1] - a[1]) * d / len);
+          if (c !== 4) floor = true;
+          else if (floor) { out.push(`floor ${fi}: a patch from (${a.map(Math.round)}) runs through a wall ${Math.round(d)} cm out (of ${Math.round(len)})`); break; }
+        }
+        m.geometry.dispose();
+      }
+    });
+    wallMats.forEach(m => m.dispose());
+    return n ? out : ['no patches'];
+  });
+  assert.equal(bad.length, 0, `${bad.length} patches through a wall: ${bad.join('; ')}`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}

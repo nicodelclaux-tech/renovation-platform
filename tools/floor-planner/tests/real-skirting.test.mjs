@@ -315,3 +315,11 @@ export async function skirtingInSillCorners() {
   assert(!bare.length, `${bare.length} bare points: ${bare.slice(0, 40).join('; ')}`);
   assert.equal(errors.join('\n'), '', 'page errors');
 }
+
+// 9. The part's helpers stay in its block: none of them is a global (sloppy-mode block functions would be).
+export async function skirtingKeepsToItsBlock() {
+  const { page, errors } = await open();
+  const leaked = await page.evaluate(() => ['runs', 'sillRuns', 'outsideOpenings', 'minusRect', 'quads', 'edgeMaterial', 'inGap'].filter(n => n in window));
+  assert.equal(leaked.join(', '), '', 'no skirting helper on the global object');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}

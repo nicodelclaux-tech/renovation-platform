@@ -3,7 +3,8 @@
  * side, plus architraves on both wall faces; 'wide' openings (over 100 cm) get architraves only;
  * 'narrow' ones nothing. Leaves are visual only: walking collision stays computed from the plan
  * (walk.js), and the leaf stands just outside the opening, against the wall face, so it never sits
- * in the doorway. In cutaway there are no leaves and the architraves stop at the cut (1.1 m).
+ * in the doorway, nor within a walker's radius of a "go to room" glide (with nowhere clear, no leaf).
+ * In cutaway there are no leaves and the architraves stop at the cut (1.1 m).
  * Architraves sit on the rastered wall's real face, which can be further out than the gap's depth.
  * Each mesh carries userData.door = { i: gap index, role: 'leaf' | 'architrave', piece: 'jamb' | 'head' | 'return',
  * face, e } (merging drops it; it is there for the checks, which call build() directly). */
@@ -58,15 +59,36 @@
     for (let a = 2; a <= lp.L; a += 2) for (const b of [0, lp.t]) if (cell(fi, ...at(f, lp.h0[0] + lp.du * a + lp.pu * b, lp.h0[1] + lp.dn * a + lp.pn * b)) >= 3) return true;
     return false;
   };
+  /* Floor fi's "go to room" glides (walkToRoom's routes between every two indoor rooms), plan cm;
+   * worked out at build time and kept until the floor's solid pieces change. */
+  const GLIDES = new Map();
+  const glides = fi => {
+    const key = floorItems(fi).filter(solid).map(it => [it.x, it.y, it.w, it.d, it.rot]).join(';'), c = GLIDES.get(fi);
+    if (c && c.key === key) return c.routes;
+    const wk = walkable(fi), routes = [], vps = roomList(fi).filter(r => !r.outdoor).map(r => [roomViewpoint(fi, r.i), r.poly]).filter(v => v[0]);
+    for (const [a] of vps) for (const [b, poly] of vps) { const r = a !== b && walkRoute(wk, a, openStart(wk, b, poly) || b); if (r) routes.push(r); }
+    GLIDES.set(fi, { key, routes });
+    return routes;
+  };
+  /* A glide passes within the walker's radius of the leaf (2 cm samples, so 1 cm more). */
+  const inWay = (fi, f, lp) => glides(fi).some(r => r.some((p, k) => {
+    const q = r[k + 1], n = q ? Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y) / 2)) : 0;
+    for (let j = 0; j <= n && q; j++) {
+      const x = p.x + (q.x - p.x) * j / n - f.cx, y = p.y + (q.y - p.y) * j / n - f.cy;
+      const a = x * f.u[0] + y * f.u[1] - lp.h0[0], b = x * f.n[0] + y * f.n[1] - lp.h0[1], l = a * lp.du + b * lp.dn, t = a * lp.pu + b * lp.pn;
+      if (Math.hypot(Math.max(0, -l, l - lp.L), Math.max(0, -t, t - lp.t)) < WALK.radius + 1) return true;
+    }
+    return false;
+  }));
   /* Hinge end and room side for a door: the room side has more open floor, the hinge is at the end with
    * the longer free wall run past it (the leaf would fold back against that wall), and a leaf that
-   * would run into a wall tries the other end, then the other face. null when every way runs into one
-   * (a plan gap drawn beside its wall rather than in it): that door gets no leaf. */
+   * would run into a wall or stand in a glide's way tries the other end, then the other face. null
+   * when every way does (or the plan gap is drawn beside its wall): that door gets no leaf. */
   const hang = (fi, f) => {
     const s0 = roomSide(fi, f);
     for (const s of [s0, -s0]) {
       const ends = [1, -1].sort((p, q) => freeRun(fi, f, q, s) - freeRun(fi, f, p, s));
-      for (const e of ends) if (!blocked(fi, f, leafPlan(fi, f, e, s))) return { e, s };
+      for (const e of ends) { const lp = leafPlan(fi, f, e, s); if (!blocked(fi, f, lp) && !inWay(fi, f, lp)) return { e, s }; }
     }
     return null;
   };

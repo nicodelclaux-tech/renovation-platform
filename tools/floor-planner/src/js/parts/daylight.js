@@ -83,16 +83,20 @@ function day_patchMaterial() {
   MATS.set(key, m);
   return m;
 }
-/* One floor patch for window w: a quad widening as it reaches into the room, uv v = 0 at the wall. */
-function day_patch(w) {
-  const [nx, nz] = w.normal, tx = -nz, tz = nx, P = DAY_CFG.patch;
+/* One floor patch for window w on floor fi: a quad widening as it reaches into the room, uv v = 0 at
+ * the wall; cut short (fade and spread with it) at the first wall cell along its centre line past the
+ * floor, so it stays in its room. */
+function day_patch(w, fi) {
+  const [nx, nz] = w.normal, tx = -nz, tz = nx, P = DAY_CFG.patch, [ox, oy] = PLAN[fi].origin;
   const [x0, z0] = w.face;
-  const h0 = w.width / 2 + P.margin, h1 = w.width / 2 + P.spread, x1 = x0 + nx * P.len, z1 = z0 + nz * P.len, y = P.lift;
+  let len = P.len, floor = false;
+  for (let d = 0; d < len; d += 0.02) { const wall = cell(fi, (x0 + nx * d) * 100 - ox, (z0 + nz * d) * 100 - oy) === 4; if (!wall) floor = true; else if (floor) len = d; }
+  const v = len / P.len, h0 = w.width / 2 + P.margin, h1 = h0 + (P.spread - P.margin) * v, x1 = x0 + nx * len, z1 = z0 + nz * len, y = P.lift;
   const pos = [x0 - tx * h0, y, z0 - tz * h0, x0 + tx * h0, y, z0 + tz * h0, x1 + tx * h1, y, z1 + tz * h1, x1 - tx * h1, y, z1 - tz * h1];
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   geo.setAttribute('normal', new THREE.Float32BufferAttribute([0, 1, 0, 0, 1, 0, 0, 1, 0, 0, 1, 0], 3));
-  geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, 1, 0, 1], 2));
+  geo.setAttribute('uv', new THREE.Float32BufferAttribute([0, 0, 1, 0, 1, v, 0, v], 2));
   // both windings, so the quad faces up whichever way the normal turns it
   geo.setIndex([0, 1, 2, 0, 2, 3, 0, 2, 1, 0, 3, 2]);
   const m = new THREE.Mesh(geo, day_patchMaterial());
@@ -137,7 +141,7 @@ BUILDING_PARTS.push({ name: 'daylight', build(ctx) {
   if (!ctx.walking) { day_tone(false); DAY_STATE.lights = []; return []; }
   if (ctx.fi !== S.view.floor) return [];
   day_tone(true);
-  const wins = day_windows(ctx.fi), out = wins.map(day_patch);
+  const wins = day_windows(ctx.fi), out = wins.map(w => day_patch(w, ctx.fi));
   // the spot lights (and their targets, which need to be in the scene) in one unmerged group
   const n = Math.min(DAY_CFG.lights, wins.length), grp = new THREE.Group(); grp.name = 'day_lights';
   const sp = DAY_CFG.spot, lights = [];

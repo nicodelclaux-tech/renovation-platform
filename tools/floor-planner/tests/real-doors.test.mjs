@@ -42,13 +42,15 @@ const doorParts = (page, cutaway = false) => page.evaluate(cutaway => {
   return { floors: out, ops: planner.plan.map((_, fi) => V.openings(fi)), standable, wallFace };
 }, cutaway);
 
-// 1. Every door opening has a leaf and architraves on both faces, every wide one architraves on both
-//    faces and no leaf; narrow openings and windows get nothing.
+// 1. Every door opening has a leaf (at most one goes without, every way of hanging it meeting a glide)
+//    and architraves on both faces, every wide one architraves on both faces and no leaf; narrow
+//    openings and windows get nothing.
 export async function doorsByWidth() {
   const { page, errors } = await open();
   const r = await doorParts(page);
   assert(r, 'a building part named "doors" is registered');
   let doors = 0, wides = 0;
+  const bare = [];
   r.floors.forEach((parts, fi) => {
     for (const o of r.ops[fi]) {
       const mine = parts.filter(p => p.i === o.i), leaves = mine.filter(p => p.role === 'leaf'), arch = mine.filter(p => p.role === 'architrave');
@@ -61,8 +63,10 @@ export async function doorsByWidth() {
       for (const h of arch.filter(p => p.piece === 'head')) assert(jambFaces.has(h.face), `no head without jambs in ${where}`);
       if (o.kind === 'door') {
         doors++;
-        // a plan gap drawn beside its wall, with no room for a leaf, is one no walker can stand in
-        assert(leaves.length === 1 || (leaves.length === 0 && !r.standable[fi][o.i]), `one leaf in ${where}`);
+        // a plan gap drawn beside its wall, with no room for a leaf, is one no walker can stand in; a
+        // door whose every way of hanging meets a glide (3b) has none either
+        assert(leaves.length <= 1, `at most one leaf in ${where}`);
+        if (!leaves.length && r.standable[fi][o.i]) bare.push(where);
         assert(faceOk(1) && faceOk(-1), `jambs on both faces of ${where}`);
       } else if (o.kind === 'wide') {
         wides++;
@@ -77,6 +81,7 @@ export async function doorsByWidth() {
     }
   });
   assert(doors >= 10 && wides >= 3, `doors and wide openings found (${doors}, ${wides})`);
+  assert(bare.length <= 1, `doors without a leaf for the glides: ${bare.join(', ')}`);
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
@@ -286,5 +291,48 @@ export async function doorsInExport() {
   }));
   r.withDoors.forEach((has, fi) => { if (has) assert(r.perFloor[fi] >= 1, `floor ${fi} exports its leaves`); });
   assert(r.mats.includes('Door leaf'), 'the GLB has the door leaf material: ' + r.mats.join(', '));
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 3b. No "go to room" glide crosses a leaf: on every floor, the route from each indoor room's
+//     viewpoint to every other's (as walkToRoom glides it) keeps the walker's radius clear of every
+//     leaf's footprint (sampled every 1 cm; the leaf is the box the doors part builds).
+export async function leavesClearOfGlides() {
+  const { page, errors } = await open();
+  await page.click('[data-mode="3d"]'); await settle(page, 900);
+  const r = await page.evaluate(() => {
+    const V = planner.v3, part = V.parts.find(p => p.name === 'doors'), R = V.WALK.radius, bad = [];
+    const wallMats = [new THREE.MeshStandardMaterial(), new THREE.MeshStandardMaterial()], mat = () => new THREE.MeshStandardMaterial();
+    let routes = 0, leaves = 0;
+    planner.plan.forEach((F, fi) => {
+      planner.state.view.floor = fi;
+      const o = F.origin, toWorldXZ = (f, x, y) => [(o[0] + x) / 100, (o[1] + y) / 100];
+      const ctx = { fi, F, cutaway: false, walking: true, export: false, light: true, wallH: F.ceil / 100, wallMats, mat, toWorldXZ };
+      const ls = part.build(ctx).filter(m => m.userData.door.role === 'leaf').map(m => { m.updateMatrix(); return { i: m.userData.door.i, inv: m.matrix.clone().invert(), p: m.geometry.parameters }; });
+      leaves += ls.length;
+      const v = new THREE.Vector3();
+      // distance (cm) from plan point (x, y) to a leaf's footprint
+      const dist = (L, x, y) => { v.set((o[0] + x) / 100, 1, (o[1] + y) / 100).applyMatrix4(L.inv); return 100 * Math.hypot(Math.max(Math.abs(v.x) - L.p.width / 2, 0), Math.max(Math.abs(v.z) - L.p.depth / 2, 0)); };
+      const wk = V.floorWalk(fi);
+      const vps = V.roomList(fi).filter(rm => !rm.outdoor).map(rm => ({ rm, vp: V.roomViewpoint(fi, rm.i) })).filter(x => x.vp);
+      for (const A of vps) for (const B of vps) {
+        if (A === B) continue;
+        const route = V.walkRoute(wk, A.vp, V.openStart(wk, B.vp, B.rm.poly) || B.vp);
+        if (!route) continue;
+        routes++;
+        let worst = null;
+        for (let s = 1; s < route.length; s++) {
+          const p = route[s - 1], q = route[s], n = Math.max(1, Math.ceil(Math.hypot(q.x - p.x, q.y - p.y)));
+          for (let t = 0; t <= n; t++) for (const L of ls) { const d = dist(L, p.x + (q.x - p.x) * t / n, p.y + (q.y - p.y) * t / n); if (!worst || d < worst.d) worst = { d, i: L.i }; }
+        }
+        if (worst && worst.d < R - 0.5) bad.push(`floor ${fi} ${A.rm.name} → ${B.rm.name}: ${worst.d.toFixed(0)} cm from the leaf of gap ${worst.i}`);
+      }
+    });
+    wallMats.forEach(m => m.dispose());
+    return { bad, routes, leaves };
+  });
+  assert(r.routes >= 20, `glides found (${r.routes})`);
+  assert(r.leaves >= 10, `leaves found (${r.leaves})`);
+  assert.equal(r.bad.length, 0, `${r.bad.length} of ${r.routes} glides within the walker's radius of a leaf: ${r.bad.join("; ")}`);
   assert.equal(errors.join('\n'), '', 'page errors');
 }
