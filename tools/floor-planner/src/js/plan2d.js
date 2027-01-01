@@ -247,6 +247,7 @@ function renderBase() {
 }
 
 function renderItems() {
+  dropWalkCache();   // pieces may have changed: the walker's obstacles with them
   const items = floorItems();
   const bad = new Set(allIssues(items).map(x => x.it.id));
   // rugs first, then by height so tall pieces sit on top
@@ -603,7 +604,7 @@ function onMove(e) {
     if (!V3.walk) return;
     // the walker follows wherever it fits (the nearest such point within 45 cm), so a drop is always clear
     if (drag.turn) V3.yaw = yawOf(wx - V3.wp.x, wy - V3.wp.y);
-    else { const p = nearestStand(walkable(S.view.floor), { x: wx, y: wy }, WALK.radius, 45); if (p) V3.wp = p; }
+    else { const p = nearestStand(floorWalk(S.view.floor), { x: wx, y: wy }, WALK.radius, 45); if (p) V3.wp = p; }
     placeWalker(); return;
   }
   if (drag.kind === 'measure') { const [x, y] = snapPoint(wx, wy, e, [drag.x1, drag.y1]); drag.x2 = x; drag.y2 = y; renderDynamic(); return; }

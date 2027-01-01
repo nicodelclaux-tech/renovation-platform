@@ -5732,6 +5732,7 @@ function renderBase() {
 }
 
 function renderItems() {
+  dropWalkCache();   // pieces may have changed: the walker's obstacles with them
   const items = floorItems();
   const bad = new Set(allIssues(items).map(x => x.it.id));
   // rugs first, then by height so tall pieces sit on top
@@ -6088,7 +6089,7 @@ function onMove(e) {
     if (!V3.walk) return;
     // the walker follows wherever it fits (the nearest such point within 45 cm), so a drop is always clear
     if (drag.turn) V3.yaw = yawOf(wx - V3.wp.x, wy - V3.wp.y);
-    else { const p = nearestStand(walkable(S.view.floor), { x: wx, y: wy }, WALK.radius, 45); if (p) V3.wp = p; }
+    else { const p = nearestStand(floorWalk(S.view.floor), { x: wx, y: wy }, WALK.radius, 45); if (p) V3.wp = p; }
     placeWalker(); return;
   }
   if (drag.kind === 'measure') { const [x, y] = snapPoint(wx, wy, e, [drag.x1, drag.y1]); drag.x2 = x; drag.y2 = y; renderDynamic(); return; }
@@ -6231,7 +6232,12 @@ const V3 = {
   dirtyBuild: true, dirtyFurn: true, needRender: true, keys: new Set(), yaw: 0, pitch: 0, lastT: 0, drag: null,
   // the walker: plan point (cm) on the current floor, eye height (m), eased key speeds, route glide
   wp: null, eye: 1.6, vel: null, glide: null, stillSince: 0, wasMoving: false,
+  // the camera or a piece moved since the last frame (walker placed, piece dragged); distance walked (cm)
+  // since the shadow map was drawn, from the last walker position
+  moved: false, walked: 0, lastWp: null,
 };
+/* The shadow map is drawn when the building is rebuilt and again after this much walking (cm). */
+const SHADOW_WALK = 300;
 /* Soft image-based light (three's RoomEnvironment, vendored) plus one warm key light that casts the
  * building's shadows. Tuned so a flat-lit top face renders close to its sRGB colour. */
 // (measured: the taupe sofa's seat top 176,163,146 against its tone 175,160,142)
@@ -6385,6 +6391,7 @@ function loop3d(t) {
     const near = nearFor(V3.camera.position.distanceTo(V3.controls.target));
     if (Math.abs(near - V3.camera.near) > 0.005) { V3.camera.near = near; V3.camera.updateProjectionMatrix(); V3.needRender = true; }
   }
+  if (V3.moved) { moving = true; V3.moved = false; }
   // the selection card keeps clear of the plan's walker marker once the walker stops
   if (!moving && V3.wasMoving && V3.walk) placeCard();
   V3.wasMoving = moving;
@@ -6411,11 +6418,11 @@ function buildBuilding() {
   // aim the sun at the building
   const b = new THREE.Box3().setFromObject(V3.building), c = b.getCenter(new THREE.Vector3());
   V3.sun.target.position.copy(c); V3.sun.position.set(c.x + 9, c.y + 18, c.z + 7);
-  V3.renderer.shadowMap.needsUpdate = true;
+  V3.renderer.shadowMap.needsUpdate = true; V3.walked = 0;
   V3.needRender = true;
 }
-/* One floor's slab, finishes, joinery, walls and openings, at floor level 0. `light` ignores the UI
- * theme (exports always use the light palette). */
+/* One floor's slab, finishes, joinery, walls and openings, at floor level 0, merged into one mesh per
+ * material (see mergeByMaterial). `light` ignores the UI theme (exports always use the light palette). */
 function floorGroup(fi, cutaway, light) {
   const FM = floorMats();
   const F = PLAN[fi], grp = new THREE.Group();
@@ -6459,7 +6466,41 @@ function floorGroup(fi, cutaway, light) {
       if (!cutaway) { const thin = W < D ? [0.02, D] : [W, 0.02]; const gl = new THREE.Mesh(new THREE.BoxGeometry(thin[0], 1.25, thin[1]), mat('#a9cbe0', { transparent: true, opacity: 0.32, roughness: 0.05, metalness: 0.1 })); gl.position.set(cx, 0.85 + 0.625, cz); grp.add(gl); }
     }
   }
-  return grp;
+  return mergeByMaterial(grp);
+}
+/* The building is static, so a floor's meshes become one mesh per material and shadow setting: a
+ * handful of draw calls instead of one or two per wall, area and fixture. Each mesh's transform is
+ * baked into its vertices and each material group of a multi-material mesh goes to its material's
+ * mesh; the source geometry is disposed. The merged meshes stay pickable (clicks on floors and walls). */
+function mergeByMaterial(grp) {
+  const buckets = new Map(), ATTRS = ['position', 'normal', 'uv'];
+  for (const m of grp.children) {
+    m.updateMatrix();
+    const g = (m.geometry.index ? m.geometry.toNonIndexed() : m.geometry.clone()).applyMatrix4(m.matrix);
+    const parts = g.groups.length ? g.groups : [{ start: 0, count: g.attributes.position.count, materialIndex: 0 }];
+    for (const { start, count, materialIndex } of parts) {
+      const material = Array.isArray(m.material) ? m.material[materialIndex] : m.material;
+      const key = [material.uuid, m.castShadow, m.receiveShadow].join();
+      if (!buckets.has(key)) buckets.set(key, { material, cast: m.castShadow, receive: m.receiveShadow, parts: [] });
+      buckets.get(key).parts.push({ g, start, count });
+    }
+    m.geometry.dispose();
+  }
+  const out = new THREE.Group();
+  for (const b of buckets.values()) {
+    const n = b.parts.reduce((s, p) => s + p.count, 0), geo = new THREE.BufferGeometry();
+    for (const a of ATTRS) {
+      const size = b.parts[0].g.attributes[a].itemSize, arr = new Float32Array(n * size);
+      let o = 0;
+      for (const p of b.parts) { arr.set(p.g.attributes[a].array.subarray(p.start * size, (p.start + p.count) * size), o); o += p.count * size; }
+      geo.setAttribute(a, new THREE.BufferAttribute(arr, size));
+    }
+    const mesh = new THREE.Mesh(geo, b.material);
+    mesh.castShadow = b.cast; mesh.receiveShadow = b.receive; mesh.userData.merged = true;
+    out.add(mesh);
+  }
+  for (const b of buckets.values()) for (const p of b.parts) p.g.dispose();
+  return out;
 }
 
 /* ---------- furniture ---------- */
@@ -6701,11 +6742,17 @@ function contactShadow(g, w, d) {
   m.userData.contact = true; m.raycast = () => {};
   g.add(m);
 }
-/* A piece's bounds without its contact shadow (selection outline). */
+/* A piece's bounds without its contact shadow (selection outline). Piece geometry never changes after
+ * it is built, so each mesh's bounding box is computed once. */
+const partBox = new THREE.Box3();
 function pieceBox(g, box = new THREE.Box3()) {
   box.makeEmpty();
   g.updateWorldMatrix(true, true);
-  g.traverse(o => { if (o.isMesh && !o.userData.contact) { o.geometry.computeBoundingBox(); box.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } });
+  g.traverse(o => {
+    if (!o.isMesh || o.userData.contact) return;
+    if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
+    box.union(partBox.copy(o.geometry.boundingBox).applyMatrix4(o.matrixWorld));
+  });
   return box;
 }
 
@@ -6724,6 +6771,7 @@ function pieceGroup(it, y0, contact = true) {
 function buildFurniture() {
   V3.dirtyFurn = false;
   disposeGroup(V3.furniture);
+  dropWalkCache();
   const shown = new Set(floorsShown());
   rugsUsed = new Set();
   for (const it of layout().items) if (shown.has(it.f)) V3.furniture.add(pieceGroup(it, floorElev(it.f)));
@@ -6810,7 +6858,15 @@ function setup3dPointer(el) {
     if (S.view.snap && !e.altKey) { x = Math.round(x / 5) * 5; y = Math.round(y / 5) * 5; }
     it.x = round1(x); it.y = round1(y); V3.drag.moved = true;
     const g = V3.furniture.children.find(g => g.userData.id === it.id);
-    if (g) { const [X, Z] = toWorldXZ(it.f, it.x, it.y); g.position.x = X; g.position.z = Z; if (V3.selBox) pieceBox(g, V3.selBox.box); V3.needRender = true; }
+    if (g) {
+      const [X, Z] = toWorldXZ(it.f, it.x, it.y); g.position.x = X; g.position.z = Z;
+      // the selection box moves with the piece: its bounds relative to the piece, taken once per drag
+      if (V3.selBox) {
+        if (V3.drag.g !== g) { V3.drag.g = g; V3.drag.box = pieceBox(g).translate(g.position.clone().negate()); }
+        V3.selBox.box.copy(V3.drag.box).translate(g.position);
+      }
+      V3.moved = true; V3.needRender = true;
+    }
   });
   const up = e => {
     if (V3.walk) {
@@ -6902,6 +6958,15 @@ function defaultRoom(f) {
 }
 
 /* ---------- walk-through ---------- */
+/* Where the walker can stand on floor f (walkable), kept until the pieces, the layout or the floor
+ * change: pieces redrawn on the plan (renderItems) or in 3D (buildFurniture) drop it. */
+let walkCache = null;
+function floorWalk(f) {
+  const L = layout();
+  if (!walkCache || walkCache.f !== f || walkCache.L !== L) walkCache = { f, L, wk: walkable(f) };
+  return walkCache.wk;
+}
+function dropWalkCache() { walkCache = null; }
 /* Where a walk starts when a floor has no room viewpoint: its main room's label, or the floor's centre. */
 function fallbackViewpoint(f) {
   const F = PLAN[f], l = F.labels[defaultRoom(f)], x = l ? l.x : F.w / 2, y = l ? l.y : F.h / 2;
@@ -6914,14 +6979,14 @@ function setWalk(on, vp, li) {
   V3.walk = on; $('walkBtn').setAttribute('aria-pressed', String(on));
   $('walkHelp').hidden = !on;
   V3.controls.enabled = !on;
-  V3.glide = null; V3.look = null; V3.keys.clear(); resetWalkSpeeds();
+  V3.glide = null; V3.look = null; V3.keys.clear(); resetWalkSpeeds(); V3.lastWp = null;
   if (was !== on) mark3d(true);   // full-height walls while walking, the cutaway again after
   if (on) {
     const f = S.view.floor;
     if (!vp) { li = defaultRoom(f); vp = roomViewpoint(f, li) || fallbackViewpoint(f); }
     // start where the walker fits (the viewpoint nearly always is such a place), and not in a
     // pocket the pieces close off: then in the room's largest open stretch of floor
-    const wk = walkable(f), poly = li != null && roomPoly(f, li);
+    const wk = floorWalk(f), poly = li != null && roomPoly(f, li);
     let p = nearestStand(wk, vp, WALK.radius, 45) || { x: vp.x, y: vp.y };
     if (poly) p = openStart(wk, p, poly) || p;
     V3.wp = p; V3.eye = vp.eye || EYE; V3.yaw = vp.yaw; V3.pitch = vp.pitch || 0;
@@ -6944,13 +7009,13 @@ function goToRoom(li) {
 function walkToRoom(li) {
   const f = S.view.floor, vp = roomViewpoint(f, li), poly = roomPoly(f, li);
   if (!vp) return;
-  const to = (poly && openStart(walkable(f), vp, poly)) || vp;
+  const to = (poly && openStart(floorWalk(f), vp, poly)) || vp;
   if (!glideTo({ x: to.x, y: to.y }, vp.yaw)) setWalk(true, vp, li);
 }
 /* Glide along a route from the walker to plan point p (snapped to where the walker fits); false when
  * no route reaches it. */
 function glideTo(p, endYaw) {
-  const path = walkRoute(walkable(S.view.floor), V3.wp, p);
+  const path = walkRoute(floorWalk(S.view.floor), V3.wp, p);
   if (!path) return false;
   resetWalkSpeeds();
   V3.glide = makeGlide(path, V3.yaw, endYaw);
@@ -6973,12 +7038,19 @@ function clickInWalk(ray) {
   const o0 = PLAN[f].origin;
   glideTo({ x: hit.point.x * 100 - o0[0], y: hit.point.z * 100 - o0[1] });
 }
-/* Put the camera where the walker stands and looks, and the plan marker with it. */
+/* Put the camera where the walker stands and looks, and the plan marker with it (the camera moved:
+ * the next frame renders at pixel ratio 1). */
 function placeWalker() {
   const f = S.view.floor, [X, Z] = toWorldXZ(f, V3.wp.x, V3.wp.y), c = V3.camera, cp = Math.cos(V3.pitch);
   c.position.set(X, floorElev(f) + V3.eye, Z);
   c.lookAt(X - Math.sin(V3.yaw) * cp, c.position.y + Math.sin(V3.pitch), Z - Math.cos(V3.yaw) * cp);
-  V3.needRender = true;
+  // the shadow map is drawn again every SHADOW_WALK walked
+  if (V3.lastWp) {
+    V3.walked += Math.hypot(V3.wp.x - V3.lastWp.x, V3.wp.y - V3.lastWp.y);
+    if (V3.walked >= SHADOW_WALK) { V3.renderer.shadowMap.needsUpdate = true; V3.walked = 0; }
+  }
+  V3.lastWp = { x: V3.wp.x, y: V3.wp.y };
+  V3.moved = true; V3.needRender = true;
   renderWalker();
 }
 /* One frame of walking: a glide, or the keys' eased speeds (W S / ↑ ↓ forward and back, A D to the
@@ -7001,7 +7073,7 @@ function walkStep(dt) {
   if (v.lift.x) V3.eye = clamp(V3.eye + v.lift.x * dt / 100, WALK.eyeMin, WALK.eyeMax);
   if (v.fwd.x || v.side.x) {
     const s = Math.sin(V3.yaw), c = Math.cos(V3.yaw), f = v.fwd.x * dt, sd = v.side.x * dt;
-    V3.wp = walkable(S.view.floor).move(V3.wp, { x: V3.wp.x - s * f + c * sd, y: V3.wp.y - c * f - s * sd }, WALK.radius);
+    V3.wp = floorWalk(S.view.floor).move(V3.wp, { x: V3.wp.x - s * f + c * sd, y: V3.wp.y - c * f - s * sd }, WALK.radius);
   }
   placeWalker();
   return true;
@@ -7043,7 +7115,7 @@ function exportScene() {
 function disposeExport(root) { disposeGroup(root); }
 
 // handles for automated checks
-Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RUG_TEX.size, roomViewpoint, roomList, walkable, walkRoute, nearestStand, openStart, placeWalker, WALK, cell, tone3d, neutral3d, muted3d, EYE, floorElev, isRug });
+Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RUG_TEX.size, roomViewpoint, roomList, walkable, floorWalk, walkRoute, nearestStand, openStart, placeWalker, WALK, cell, tone3d, neutral3d, muted3d, EYE, floorElev, isRug });
 
 // ---- export.js
 /* ---------------------------------------------------------------------------
@@ -7657,7 +7729,9 @@ function placeCard() {
   const card = $('inspector');
   if (card.hidden) return;
   // out of the way while a piece is being dragged, turned or resized (back on release)
-  card.classList.toggle('busy', !!drag && (drag.kind === 'rotate' || drag.kind === 'resize' || (drag.kind === 'move' && drag.moved)));
+  const busy = !!drag && (drag.kind === 'rotate' || drag.kind === 'resize' || (drag.kind === 'move' && drag.moved));
+  card.classList.toggle('busy', busy);
+  if (busy) return;   // hidden: placed again on release
   const planOn = !$('planPane').hidden, pane = $(planOn ? 'planPane' : 'pane3d');
   if (pane.hidden) return;
   const st = $('stage').getBoundingClientRect(), pr = pane.getBoundingClientRect(), M = 12, G = 12, MINW = 232, MINH = 180;

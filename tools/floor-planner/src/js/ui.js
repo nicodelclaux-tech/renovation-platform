@@ -277,7 +277,9 @@ function placeCard() {
   const card = $('inspector');
   if (card.hidden) return;
   // out of the way while a piece is being dragged, turned or resized (back on release)
-  card.classList.toggle('busy', !!drag && (drag.kind === 'rotate' || drag.kind === 'resize' || (drag.kind === 'move' && drag.moved)));
+  const busy = !!drag && (drag.kind === 'rotate' || drag.kind === 'resize' || (drag.kind === 'move' && drag.moved));
+  card.classList.toggle('busy', busy);
+  if (busy) return;   // hidden: placed again on release
   const planOn = !$('planPane').hidden, pane = $(planOn ? 'planPane' : 'pane3d');
   if (pane.hidden) return;
   const st = $('stage').getBoundingClientRect(), pr = pane.getBoundingClientRect(), M = 12, G = 12, MINW = 232, MINH = 180;
