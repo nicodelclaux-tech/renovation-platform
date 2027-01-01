@@ -35,7 +35,8 @@ const pixelAt = (page, world) => page.evaluate(w => {
   return sum.map(v => Math.round(v / 49));
 }, world);
 
-// 1. A flat-lit top face renders close to its swatch colour (sRGB), not washed out.
+// 1. Furniture is drawn in neutral tones: a piece's base colour snaps by lightness to one of the warm
+//    neutrals, and a flat-lit top face renders close to that tone (sRGB), not washed out.
 export async function colourMatchesSwatch() {
   const { page, errors } = await open();
   await page.click('[data-mode="3d"]'); await settle(page, 800);
@@ -57,9 +58,16 @@ export async function colourMatchesSwatch() {
   });
   await settle(page, 300);
   const rgb = await pixelAt(page, pt);
-  const want = [0x8a, 0x94, 0x9c];
-  const diff = rgb.map((v, k) => Math.abs(v - want[k]));
-  assert(Math.max(...diff) <= 35, `sofa seat top ${rgb.join(',')} within 35 of ${want.join(',')}`);
+  // the material under that point: the seat cushion, in the sofa's tone lightened (BUILD.sofa)
+  const tone = await page.evaluate(w => {
+    const V = planner.v3, ray = new THREE.Raycaster(new THREE.Vector3(w[0], w[1] + 3, w[2]), new THREE.Vector3(0, -1, 0));
+    const hit = ray.intersectObjects(V.furniture.children, true)[0];
+    return { hex: hit.object.material.color.getHexString(), band: V.tone3d('#8a949c') };
+  }, pt);
+  assert.equal(tone.band, '#9d8f80', 'the grey-blue 3-seat sofa takes the mid taupe tone');
+  const w = [0, 2, 4].map(i => parseInt(tone.hex.slice(i, i + 2), 16)), diff = rgb.map((v, k) => Math.abs(v - w[k]));
+  assert(Math.max(...diff) <= 25, `sofa seat top ${rgb.join(',')} within 25 of its tone ${w.join(',')}`);
+  assert(Math.max(...rgb) - Math.min(...rgb) <= 30, `sofa seat is a neutral, not a hue: ${rgb.join(',')}`);
   assert.equal(await page.evaluate(() => THREE.ColorManagement.legacyMode), false, 'colour management on');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
@@ -237,9 +245,99 @@ export async function darkBackground() {
   });
   const near = (s, want) => s.split(',').every((v, k) => Math.abs(+v - want[k]) <= 3);
   const dark = await corner();
-  assert(dark.filter(s => near(s, [0x15, 0x19, 0x1d])).length >= 3, 'dark background #15191d at the edges: ' + dark.join(' | '));
+  assert(dark.filter(s => near(s, [0x1a, 0x17, 0x14])).length >= 3, 'dark background #1a1714 at the edges: ' + dark.join(' | '));
   await page.evaluate(() => document.documentElement.dataset.theme = 'light'); await settle(page);
   const light = await corner();
-  assert(light.filter(s => near(s, [0xe9, 0xea, 0xe6])).length >= 3, 'light background after a theme switch: ' + light.join(' | '));
+  assert(light.filter(s => near(s, [0xe9, 0xe6, 0xdf])).length >= 3, 'light background #e9e6df after a theme switch: ' + light.join(' | '));
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 7. Go to room walks from inside the chosen room at 1.6 m eye height, on every floor; the menu gives
+//    up focus after a choice, so WASD then walks.
+export async function goToRoomStandsInRoom() {
+  const { page, errors } = await open();
+  await page.click('[data-mode="3d"]'); await settle(page, 800);
+  const inside = (x, y, p) => { let r = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > y) !== (p[j + 1] > y) && x < (p[j] - p[i]) * (y - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) r = !r; return r; };
+  let checked = 0;
+  for (let f = 0; f < 5; f++) {
+    await page.keyboard.press('Escape');
+    await page.keyboard.press(String(f + 1)); await settle(page, 300);
+    const rooms = await page.evaluate(() => [...document.querySelectorAll('#roomGo option')].filter(o => o.value).map(o => ({ v: o.value, name: o.textContent })));
+    assert(rooms.length >= 2, `floor ${f + 1} lists its rooms: ${rooms.map(r => r.name).join()}`);
+    for (const r of rooms) {
+      await page.selectOption('#roomGo', r.v); await settle(page, 150);
+      const s = await page.evaluate(li => {
+        const V = planner.v3, f = planner.state.view.floor, c = V.camera.position, o = planner.plan[f].origin;
+        return { walk: V.walk, x: c.x * 100 - o[0], y: c.z * 100 - o[1], eye: c.y - V.floorElev(f), poly: V.roomList(f).find(x => x.i === +li).poly,
+          focus: document.activeElement.id, value: document.getElementById('roomGo').value };
+      }, r.v);
+      assert(s.walk, `${r.name}: walking`);
+      assert(Math.abs(s.eye - 1.6) < 0.001, `${r.name}: eye at 1.6 m, got ${s.eye.toFixed(3)}`);
+      assert(inside(s.x, s.y, s.poly), `${r.name} (floor ${f + 1}): camera at ${s.x.toFixed(0)}, ${s.y.toFixed(0)} cm is inside the room`);
+      assert(s.focus !== 'roomGo' && s.value === '', `${r.name}: menu blurred and reset (focus ${s.focus}, value "${s.value}")`);
+      checked++;
+    }
+  }
+  // outside spaces come after the indoor rooms
+  await page.keyboard.press('Escape'); await page.keyboard.press('2'); await settle(page, 300);
+  const order = await page.evaluate(() => [...document.querySelectorAll('#roomGo option')].filter(o => o.value).map(o => (o.parentElement.tagName === 'OPTGROUP' ? 'out:' : 'in:') + o.textContent));
+  assert.equal(order.join(), 'in:Reception room,in:Hall,out:Terrace,out:Off-street parking', 'ground floor menu: indoor first; the void is left out');
+  // the walker gets the keys after a choice
+  await page.selectOption('#roomGo', { label: 'Reception room' }); await settle(page, 200);
+  const at = () => page.evaluate(() => planner.v3.camera.position.toArray());
+  const a = await at();
+  await page.keyboard.down('w'); await settle(page, 1000); await page.keyboard.up('w');
+  const b = await at();
+  // (software GL renders few frames a second, and a frame's step is capped, so the distance is small)
+  assert(Math.hypot(a[0] - b[0], a[2] - b[2]) > 0.1, 'W walks after choosing a room');
+  assert(checked >= 15, 'rooms checked: ' + checked);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 8. Furniture is drawn in warm neutrals, not catalogue hues: a cream piece stays light and a walnut
+//    one dark, no material is yellow, and every non-rug piece has a contact shadow sized to it.
+export async function furnitureTonesAreNeutral() {
+  const { page, errors } = await open();
+  await page.click('[data-mode="3d"]'); await settle(page, 800);
+  const r = await page.evaluate(() => {
+    const V = planner.v3, bad = [], hsl = {}, rgb = new THREE.Color();
+    const cream = V.tone3d('#e6dccb'), walnut = V.tone3d('#5b4636');
+    V.furniture.traverse(o => {
+      if (!o.isMesh || o.userData.contact) return;
+      for (const m of [].concat(o.material)) {
+        if (m.map) continue; // rugs: their muted drawing
+        // warm neutral: near-grey, or a low-chroma colour with a warm (red-orange to amber) hue;
+        // yellow (hue ≥ 42°) and every other hue fail. Plant foliage is one fixed muted sage.
+        const hex = '#' + m.color.getHexString(), c = [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+        const chroma = Math.max(...c) - Math.min(...c); m.color.getHSL(hsl);
+        const foliage = chroma <= 30 && hsl.h > 0.2 && hsl.h < 0.3;
+        if (!foliage && chroma > 12 && !(chroma <= 45 && hsl.h * 360 >= 15 && hsl.h * 360 < 42)) bad.push(hex);
+      }
+    });
+    const pieces = V.furniture.children, it = id => planner.layout().items.find(i => i.id === id);
+    const noBlob = pieces.filter(g => !V.isRug(it(g.userData.id)) && !g.children.some(c => c.userData.contact)).map(g => it(g.userData.id).ref);
+    // blobs are sized to the footprint (a quarter larger, plus a 12 cm soft edge)
+    const sized = pieces.filter(g => !V.isRug(it(g.userData.id))).every(g => { const b = g.children.find(c => c.userData.contact).geometry.parameters, i = it(g.userData.id); return Math.abs(b.width - (i.w / 100 * 1.25 + 0.12)) < 1e-6 && Math.abs(b.height - (i.d / 100 * 1.25 + 0.12)) < 1e-6; });
+    return { bad: [...new Set(bad)], cream, walnut, n: pieces.length, noBlob, sized };
+  });
+  assert(r.n > 3, 'pieces shown: ' + r.n);
+  assert.equal(r.bad.join(), '', 'every furniture material is a warm neutral');
+  assert.equal(r.cream, '#efe9df', 'a cream colour takes the warm off-white');
+  assert.equal(r.walnut, '#5e4b3d', 'a walnut colour takes the dark walnut');
+  assert.equal(r.noBlob.join(), '', 'every non-rug piece has a contact shadow');
+  assert(r.sized, 'contact shadows sized to their footprints');
+  // a furniture rebuild disposes the old blobs' geometry; a theme switch disposes the shared blob material
+  const disposed = await page.evaluate(async () => {
+    const V = planner.v3, blobs = []; V.furniture.traverse(o => { if (o.userData.contact) blobs.push(o); });
+    let geo = 0, mat = 0;
+    blobs.forEach(b => b.geometry.addEventListener('dispose', () => geo++));
+    blobs[0].material.addEventListener('dispose', () => mat++);
+    V.dirtyFurn = true; await new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)));
+    const afterRebuild = geo;
+    document.documentElement.dataset.theme = 'dark'; await new Promise(r => setTimeout(r, 300));
+    return { blobs: blobs.length, afterRebuild, mat };
+  });
+  assert.equal(disposed.afterRebuild, disposed.blobs, 'old contact shadow geometry disposed on rebuild');
+  assert.equal(disposed.mat, 1, 'contact shadow material disposed with the material cache');
   assert.equal(errors.join('\n'), '', 'page errors');
 }

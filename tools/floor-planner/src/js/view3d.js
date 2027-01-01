@@ -2,7 +2,8 @@
  * 3D view (three.js r147, bundled). Metres in world space.
  * Plan (x, y) cm on floor F → world (X, Z) = ((origin + xy) / 100), Y up.
  * Furniture local frame: width on X, depth on Z, back at -Z.
- * Colours are authored in sRGB and lit in linear space, so a piece's 3D colour matches its catalogue colour.
+ * Colours are authored in sRGB and lit in linear space, so a flat-lit face renders close to its colour.
+ * Furniture is drawn in a few warm neutrals from the plan palette (see tone3d), not catalogue hues.
  * ------------------------------------------------------------------------- */
 
 // must run before any THREE.Color or material is made
@@ -13,9 +14,12 @@ const V3 = {
   renderer: null, scene: null, camera: null, controls: null, building: null, furniture: null, selBox: null,
   dirtyBuild: true, dirtyFurn: true, needRender: true, keys: new Set(), yaw: 0, pitch: 0, lastT: 0, drag: null,
 };
-/* Light intensities and exposure, tuned so a flat-lit top face renders close to its sRGB colour. */
-// (lit with linear colours: measured sofa seat top 167,172,175 against its colour 138,148,156)
-const LIGHT = { hemi: 0.45, sun: 0.72, fill: 0.18, exposure: 0.8 };
+/* Soft image-based light (three's RoomEnvironment, vendored) plus one warm key light that casts the
+ * building's shadows. Tuned so a flat-lit top face renders close to its sRGB colour. */
+// (measured: the taupe sofa's seat top 176,163,146 against its tone 175,160,142)
+const LIGHT = { sun: 0.6, exposure: 0.38 };
+/* 3D backgrounds: the reference stage colour, and a warm dark one matching the dark tokens. */
+const BG3D = { light: '#e9e6df', dark: '#1a1714' };
 const ELEV = (() => { const e = []; let acc = 0; for (const F of PLAN) { e.push(acc); acc += F.ceil + 30; } return e.map(v => v / 100); })();
 const SLAB = 0.3;
 
@@ -37,6 +41,32 @@ function disposeMaterial(m) { if (m.map) m.map.dispose(); m.dispose(); }
 /* Drop every cached material (theme, undo/redo); callers mark the scene for a rebuild. */
 function clearMats() { for (const m of MATS.values()) disposeMaterial(m); MATS.clear(); }
 
+/* ---------- furniture tones ----------
+ * Furniture takes a warm neutral ramp derived from the plan palette instead of catalogue hues. A
+ * piece's base colour snaps by lightness to one of five materials (tone3d), so a cream sofa stays
+ * cream and a walnut console stays dark; every other part (cushions, legs, handles, books) is moved
+ * onto the same ramp at its own lightness (neutral3d), which keeps the shading but drops the hue.
+ * Rugs keep a muted version of their colour (muted3d); plant foliage is one fixed muted sage. */
+const TONES = ['#1f1b18', '#3b332c', '#5e4b3d', '#9d8f80', '#cdbca5', '#efe9df', '#fbf8f3'].map(c => [c, luma(c)]);
+const BANDS = TONES.slice(1, 6);   // ink, dark walnut, mid taupe, light oak, warm off-white
+const FOLIAGE = '#8f977f';
+/* Selection outline (the accent) and keep-clear zones (a muted terracotta). */
+const SEL3D = { light: '#9b5a3c', dark: '#d08a68' }, ZONE3D = '#c98b6e';
+const mix = (a, b, t) => { const A = hexToRgb(a), Bc = hexToRgb(b); return '#' + A.map((v, k) => Math.round(v + (Bc[k] - v) * t).toString(16).padStart(2, '0')).join(''); };
+function tone3d(c) {
+  const L = luma(c);
+  return BANDS.reduce((best, b) => Math.abs(b[1] - L) < Math.abs(best[1] - L) ? b : best)[0];
+}
+function neutral3d(c) {
+  const L = luma(c);
+  if (L <= TONES[0][1]) return TONES[0][0];
+  for (let i = 1; i < TONES.length; i++) if (L <= TONES[i][1]) return mix(TONES[i - 1][0], TONES[i][0], (L - TONES[i - 1][1]) / (TONES[i][1] - TONES[i - 1][1]));
+  return TONES[TONES.length - 1][0];
+}
+function muted3d(c) { return mix(c, neutral3d(c), 0.6); }
+/* A furniture material: any colour, moved onto the neutral ramp. */
+const fmat = (c, o) => mat(neutral3d(c), o);
+
 /* Procedural textures for floors. */
 function canvasTex(draw, size = 256, rep = 1) {
   const c = document.createElement('canvas'); c.width = c.height = size;
@@ -44,26 +74,27 @@ function canvasTex(draw, size = 256, rep = 1) {
   const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.repeat.set(rep, rep); t.encoding = THREE.sRGBEncoding; t.anisotropy = 4;
   return t;
 }
+/* Light, quiet floors: pale oak boards, pale tiles and stone, a muted lawn. */
 let FLOOR_MATS = null;
 function floorMats() {
   if (FLOOR_MATS) return FLOOR_MATS;
   const oak = canvasTex((g, s) => {
-    g.fillStyle = '#c9a77c'; g.fillRect(0, 0, s, s);
+    g.fillStyle = '#e2d5c2'; g.fillRect(0, 0, s, s);
     const rows = 8, h = s / rows;
     for (let r = 0; r < rows; r++) {
       const off = (r * 97) % s;
       for (let x = -off; x < s; x += s * 0.75) {
-        const tone = 0.9 + ((r * 13 + x) % 7) / 50;
-        g.fillStyle = `rgb(${201 * tone | 0},${167 * tone | 0},${124 * tone | 0})`; g.fillRect(x + 1, r * h + 1, s * 0.75 - 2, h - 2);
-        g.strokeStyle = 'rgba(90,60,30,.12)'; for (let k = 0; k < 6; k++) { g.beginPath(); g.moveTo(x, r * h + 3 + k * h / 7); g.bezierCurveTo(x + s * 0.2, r * h + k * h / 7, x + s * 0.5, r * h + 5 + k * h / 7, x + s * 0.75, r * h + 2 + k * h / 7); g.stroke(); }
+        const tone = 0.97 + ((r * 13 + x) % 7) / 140;
+        g.fillStyle = `rgb(${226 * tone | 0},${213 * tone | 0},${194 * tone | 0})`; g.fillRect(x + 1, r * h + 1, s * 0.75 - 2, h - 2);
+        g.strokeStyle = 'rgba(110,85,60,.06)'; for (let k = 0; k < 6; k++) { g.beginPath(); g.moveTo(x, r * h + 3 + k * h / 7); g.bezierCurveTo(x + s * 0.2, r * h + k * h / 7, x + s * 0.5, r * h + 5 + k * h / 7, x + s * 0.75, r * h + 2 + k * h / 7); g.stroke(); }
       }
     }
   });
   oak.repeat.set(0.8, 0.8);
-  const tile = canvasTex((g, s) => { g.fillStyle = '#e8e6e1'; g.fillRect(0, 0, s, s); g.strokeStyle = '#c9c6bf'; g.lineWidth = 3; for (let i = 0; i <= 4; i++) { g.beginPath(); g.moveTo(i * s / 4, 0); g.lineTo(i * s / 4, s); g.moveTo(0, i * s / 4); g.lineTo(s, i * s / 4); g.stroke(); } });
+  const tile = canvasTex((g, s) => { g.fillStyle = '#eeebe5'; g.fillRect(0, 0, s, s); g.strokeStyle = '#d9d3c9'; g.lineWidth = 3; for (let i = 0; i <= 4; i++) { g.beginPath(); g.moveTo(i * s / 4, 0); g.lineTo(i * s / 4, s); g.moveTo(0, i * s / 4); g.lineTo(s, i * s / 4); g.stroke(); } });
   tile.repeat.set(0.8, 0.8);
-  const grass = canvasTex((g, s) => { g.fillStyle = '#8ea86f'; g.fillRect(0, 0, s, s); for (let i = 0; i < 1400; i++) { g.fillStyle = `rgba(${60 + Math.random() * 60 | 0},${110 + Math.random() * 50 | 0},${40 + Math.random() * 30 | 0},.5)`; g.fillRect(Math.random() * s, Math.random() * s, 2, 4); } });
-  const stone = canvasTex((g, s) => { g.fillStyle = '#b8b2a8'; g.fillRect(0, 0, s, s); g.strokeStyle = '#9c968c'; g.lineWidth = 2; for (let r = 0; r < 4; r++) for (let c = 0; c < 2; c++) g.strokeRect((c + (r % 2) * 0.5) * s / 2, r * s / 4, s / 2, s / 4); });
+  const grass = canvasTex((g, s) => { g.fillStyle = '#c3c8ae'; g.fillRect(0, 0, s, s); for (let i = 0; i < 900; i++) { const v = Math.random() * 24 | 0; g.fillStyle = `rgba(${165 + v},${175 + v},${145 + v},.5)`; g.fillRect(Math.random() * s, Math.random() * s, 2, 4); } });
+  const stone = canvasTex((g, s) => { g.fillStyle = '#ddd7cc'; g.fillRect(0, 0, s, s); g.strokeStyle = '#cac2b5'; g.lineWidth = 2; for (let r = 0; r < 4; r++) for (let c = 0; c < 2; c++) g.strokeRect((c + (r % 2) * 0.5) * s / 2, r * s / 4, s / 2, s / 4); });
   FLOOR_MATS = {
     bed: new THREE.MeshStandardMaterial({ map: oak, roughness: 0.7 }), living: new THREE.MeshStandardMaterial({ map: oak, roughness: 0.7 }),
     kitchen: new THREE.MeshStandardMaterial({ map: tile, roughness: 0.5 }), bath: new THREE.MeshStandardMaterial({ map: tile, roughness: 0.4 }),
@@ -79,7 +110,9 @@ function init3d() {
   const r = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
   r.setPixelRatio(Math.min(devicePixelRatio, 2));
   r.outputEncoding = THREE.sRGBEncoding; r.toneMapping = THREE.ACESFilmicToneMapping; r.toneMappingExposure = LIGHT.exposure;
-  r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap;
+  // only the building casts shadow-map shadows (furniture has contact shadows), so the map is
+  // redrawn when the building is rebuilt, not every frame
+  r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFSoftShadowMap; r.shadowMap.autoUpdate = false;
   host.prepend(r.domElement);
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(42, 1, 0.05, 300);
@@ -89,12 +122,13 @@ function init3d() {
   controls.addEventListener('start', () => { V3.gesture = true; });
   controls.addEventListener('end', () => { V3.gesture = false; });
   controls.addEventListener('change', () => { V3.needRender = true; if (V3.gesture) V3.userOrbited = true; });
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a7d6c, LIGHT.hemi));
-  const sun = new THREE.DirectionalLight(0xfff8ee, LIGHT.sun);
+  const pmrem = new THREE.PMREMGenerator(r), room = new THREE.RoomEnvironment();
+  scene.environment = pmrem.fromScene(room, 0.04).texture;
+  room.dispose(); pmrem.dispose();
+  const sun = new THREE.DirectionalLight(0xfff6ea, LIGHT.sun);
   sun.position.set(9, 18, 7); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048);
   Object.assign(sun.shadow.camera, { left: -16, right: 16, top: 16, bottom: -16, near: 1, far: 70 }); sun.shadow.bias = -0.0005; sun.shadow.normalBias = 0.02;
   scene.add(sun); scene.add(sun.target);
-  const fill = new THREE.DirectionalLight(0xdde8ff, LIGHT.fill); fill.position.set(-8, 6, -10); scene.add(fill);
   // the ground only catches shadows, so around the house the background shows the theme's stage colour
   const ground = new THREE.Mesh(new THREE.PlaneGeometry(200, 200), new THREE.ShadowMaterial({ opacity: 0.16 }));
   ground.rotation.x = -Math.PI / 2; ground.position.y = -0.31; ground.receiveShadow = true; scene.add(ground);
@@ -108,8 +142,8 @@ function init3d() {
 function applyTheme3d() {
   if (!V3.ready) return;
   const dark = isDark();
-  V3.scene.background = new THREE.Color(dark ? 0x15191d : 0xe9eae6);
-  V3.ground.material.opacity = dark ? 0.4 : 0.16;
+  V3.scene.background = new THREE.Color(dark ? BG3D.dark : BG3D.light);
+  V3.ground.material.opacity = dark ? 0.4 : 0.14;
   V3.needRender = true;
 }
 function resize3d() {
@@ -150,6 +184,7 @@ function buildBuilding() {
   // aim the sun at the building
   const b = new THREE.Box3().setFromObject(V3.building), c = b.getCenter(new THREE.Vector3());
   V3.sun.target.position.copy(c); V3.sun.position.set(c.x + 9, c.y + 18, c.z + 7);
+  V3.renderer.shadowMap.needsUpdate = true;
   V3.needRender = true;
 }
 /* One floor's slab, finishes, joinery, walls and openings, at floor level 0. `light` ignores the UI
@@ -160,7 +195,7 @@ function floorGroup(fi, cutaway, light) {
   const wallH = cutaway ? 1.1 : F.ceil / 100;
   // slab under the floor
   const ext = contentBox(F);
-  const slab = new THREE.Mesh(new THREE.BoxGeometry(ext[2] / 100 + 0.1, SLAB, ext[3] / 100 + 0.1), mat('#d5d0c7'));
+  const slab = new THREE.Mesh(new THREE.BoxGeometry(ext[2] / 100 + 0.1, SLAB, ext[3] / 100 + 0.1), mat('#d8d2c8'));
   const [sx, sz] = toWorldXZ(fi, ext[0] + ext[2] / 2, ext[1] + ext[3] / 2);
   slab.position.set(sx, -SLAB / 2 - 0.002, sz); slab.receiveShadow = true; grp.add(slab);
   // floor finishes
@@ -179,8 +214,8 @@ function floorGroup(fi, cutaway, light) {
     const m = new THREE.Mesh(g, [mat('#f4f2ee', { roughness: 0.5 }), mat(kind === 'bed' ? '#ece8e1' : '#f7f6f3', { roughness: 0.6 })]);
     m.rotation.x = -Math.PI / 2; m.castShadow = m.receiveShadow = true; grp.add(m);
   }
-  // walls
-  const wallMats = [mat(!light && isDark() ? '#3a4048' : '#2b2f34', { roughness: 0.9 }), mat('#efebe4', { roughness: 0.92 })];
+  // walls: warm light faces, the cut top in the plan's wall ink
+  const wallMats = [mat(!light && isDark() ? '#4a4038' : '#2f2924', { roughness: 0.9 }), mat('#efebe4', { roughness: 0.92 })];
   for (const g of F.walls) {
     const sh = new THREE.Shape(shapeFrom(g[0], fi));
     for (const hole of g.slice(1)) sh.holes.push(new THREE.Path(shapeFrom(hole, fi)));
@@ -202,14 +237,14 @@ function floorGroup(fi, cutaway, light) {
 
 /* ---------- furniture ---------- */
 function B(g, w, h, d, color, x, y, z, o = {}) {
-  const m = new THREE.Mesh(new THREE.BoxGeometry(Math.max(w, 0.005), Math.max(h, 0.005), Math.max(d, 0.005)), o.m || mat(color, o.mo));
+  const m = new THREE.Mesh(new THREE.BoxGeometry(Math.max(w, 0.005), Math.max(h, 0.005), Math.max(d, 0.005)), o.m || fmat(color, o.mo));
   m.position.set(x, y, z); if (o.rx) m.rotation.x = o.rx; if (o.ry) m.rotation.y = o.ry; if (o.rz) m.rotation.z = o.rz;
-  m.castShadow = !o.noShadow; m.receiveShadow = true; g.add(m); return m;
+  m.receiveShadow = true; g.add(m); return m;
 }
 function Cy(g, rt, rb, h, color, x, y, z, o = {}) {
-  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, o.seg || 28, 1, !!o.open), o.m || mat(color, o.mo));
+  const m = new THREE.Mesh(new THREE.CylinderGeometry(rt, rb, h, o.seg || 28, 1, !!o.open), o.m || fmat(color, o.mo));
   m.position.set(x, y, z); if (o.sx) m.scale.x = o.sx; if (o.sz) m.scale.z = o.sz; if (o.rx) m.rotation.x = o.rx; if (o.rz) m.rotation.z = o.rz;
-  m.castShadow = true; m.receiveShadow = true; g.add(m); return m;
+  m.receiveShadow = true; g.add(m); return m;
 }
 function legs(g, w, d, h, c, inset = 0.04, t = 0.04) {
   for (const sx of [-1, 1]) for (const sz of [-1, 1]) B(g, t, h, t, c, sx * (w / 2 - inset), h / 2, sz * (d / 2 - inset));
@@ -262,7 +297,7 @@ const BUILD = {
     Cy(g, w / 2, w / 2 * 0.9, 0.06, c, 0, h - 0.03, 0);
     Cy(g, 0.025, 0.025, h - 0.06, '#555', 0, (h - 0.06) / 2, 0);
     Cy(g, w * 0.4, w * 0.42, 0.02, '#555', 0, 0.01, 0);
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(w * 0.32, 0.01, 8, 24), mat('#777')); ring.rotation.x = Math.PI / 2; ring.position.y = h * 0.35; g.add(ring);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(w * 0.32, 0.01, 8, 24), fmat('#777')); ring.rotation.x = Math.PI / 2; ring.position.y = h * 0.35; g.add(ring);
   },
   bench(g, w, d, h, c, x) {
     if (x && x.soft) { B(g, w, h - 0.1, d, c, 0, 0.1 + (h - 0.1) / 2, 0); legs(g, w, d, 0.1, '#2a2420', 0.05, 0.035); return; }
@@ -272,7 +307,7 @@ const BUILD = {
   cabinet(g, w, d, h, c, x) {
     B(g, w, h - 0.06, d, c, 0, 0.06 + (h - 0.06) / 2, 0, { mo: { roughness: 0.6 } });
     B(g, w - 0.04, 0.06, d - 0.04, dk(c), 0, 0.03, 0);
-    if (x && x.planter) { for (let i = 0; i < 3; i++) { const s = new THREE.Mesh(new THREE.IcosahedronGeometry(Math.min(d, 0.35) * 0.6, 1), mat(i % 2 ? '#5d7f4d' : '#6f9a5c')); s.position.set(-w / 3 + i * w / 3, h + 0.12, 0); s.castShadow = true; g.add(s); } return; }
+    if (x && x.planter) { for (let i = 0; i < 3; i++) { const s = new THREE.Mesh(new THREE.IcosahedronGeometry(Math.min(d, 0.35) * 0.6, 1), mat(i % 2 ? FOLIAGE : shade(FOLIAGE, 0.12))); s.position.set(-w / 3 + i * w / 3, h + 0.12, 0); g.add(s); } return; }
     if (x && x.worktop) { B(g, w + 0.02, 0.03, d + 0.02, '#d7d3cc', 0, h + 0.015, 0, { mo: { roughness: 0.3 } }); return; }
     const n = x && x.drawers ? Math.max(3, Math.round(h / 0.22)) : 1, cols = Math.max(1, Math.round(w / 0.5));
     for (let i = 0; i < cols; i++) for (let j = 0; j < n; j++) {
@@ -359,13 +394,13 @@ const BUILD = {
   lamp(g, w, d, h, c, base) {
     base = typeof base === 'number' ? base : 0;
     Cy(g, w * 0.45, w * 0.5, 0.025, c, 0, base + 0.012, 0); Cy(g, 0.012, 0.012, h - 0.25, c, 0, base + (h - 0.25) / 2, 0);
-    Cy(g, w * 0.42, w * 0.6, 0.26, '#f3e7bf', 0, base + h - 0.13, 0, { open: true, mo: { emissive: new THREE.Color('#f7e2a8'), emissiveIntensity: 0.55, side: THREE.DoubleSide } });
+    Cy(g, w * 0.42, w * 0.6, 0.26, '#f1ece3', 0, base + h - 0.13, 0, { open: true, mo: { emissive: new THREE.Color('#fff3e2'), emissiveIntensity: 0.35, side: THREE.DoubleSide } });
   },
   arclamp(g, w, d, h, c) {
     Cy(g, w / 2, w / 2, 0.04, '#555', 0, 0.02, -d / 2 + w / 2);
     const curve = new THREE.QuadraticBezierCurve3(new THREE.Vector3(0, 0.04, -d / 2 + w / 2), new THREE.Vector3(0, h * 1.25, -d / 2 + w / 2), new THREE.Vector3(0, h * 0.85, d / 2 - 0.15));
-    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 30, 0.012, 8), mat(c, { metalness: 0.6, roughness: 0.3 })); tube.castShadow = true; g.add(tube);
-    const sh = new THREE.Mesh(new THREE.SphereGeometry(0.18, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), mat(c, { side: THREE.DoubleSide, metalness: 0.6, roughness: 0.3 })); sh.position.set(0, h * 0.85 - 0.02, d / 2 - 0.15); g.add(sh);
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, 30, 0.012, 8), fmat(c, { metalness: 0.6, roughness: 0.3 })); g.add(tube);
+    const sh = new THREE.Mesh(new THREE.SphereGeometry(0.18, 24, 12, 0, Math.PI * 2, 0, Math.PI / 2), fmat(c, { side: THREE.DoubleSide, metalness: 0.6, roughness: 0.3 })); sh.position.set(0, h * 0.85 - 0.02, d / 2 - 0.15); g.add(sh);
   },
   plant(g, w, d, h, c) {
     const r = Math.min(w, d) / 2;
@@ -373,15 +408,15 @@ const BUILD = {
     const n = Math.max(4, Math.round(h * 5));
     for (let i = 0; i < n; i++) {
       const t = i / n, a = i * 2.4, rr = r * (0.3 + 0.7 * Math.sin(t * Math.PI) * 0.8);
-      const s = new THREE.Mesh(new THREE.IcosahedronGeometry(r * 0.42, 0), mat(i % 2 ? c : shade(c, 0.18), { flatShading: true }));
-      s.position.set(Math.cos(a) * rr, Math.min(0.4, h * 0.3) + t * (h - Math.min(0.4, h * 0.3)), Math.sin(a) * rr); s.castShadow = true; g.add(s);
+      const s = new THREE.Mesh(new THREE.IcosahedronGeometry(r * 0.42, 0), mat(i % 2 ? FOLIAGE : shade(FOLIAGE, 0.14), { flatShading: true }));
+      s.position.set(Math.cos(a) * rr, Math.min(0.4, h * 0.3) + t * (h - Math.min(0.4, h * 0.3)), Math.sin(a) * rr); g.add(s);
     }
   },
   screen(g, w, d, h, c) { const n = 3, pw = w / n; for (let i = 0; i < n; i++) B(g, Math.hypot(pw, d) - 0.01, h, 0.02, c, -w / 2 + pw * (i + 0.5), h / 2 + 0.02, 0, { ry: (i % 2 ? 1 : -1) * Math.atan2(d, pw) }); },
   lounger(g, w, d, h, c) { B(g, w, 0.06, d * 0.65, c, 0, h, d * 0.17); B(g, w, 0.06, d * 0.35, c, 0, h + 0.18, -d * 0.3, { rx: 0.6 }); legs(g, w, d * 0.9, h, '#888', 0.03, 0.03); },
-  parasol(g, w, d, h, c) { Cy(g, w / 2, w / 2, 0.08, '#555', 0, 0.04, 0); Cy(g, 0.02, 0.02, h, '#ddd', 0, h / 2, 0); const cone = new THREE.Mesh(new THREE.ConeGeometry(1.35, 0.4, 8, 1, true), mat(c, { side: THREE.DoubleSide })); cone.position.y = h - 0.15; cone.castShadow = true; g.add(cone); },
+  parasol(g, w, d, h, c) { Cy(g, w / 2, w / 2, 0.08, '#555', 0, 0.04, 0); Cy(g, 0.02, 0.02, h, '#ddd', 0, h / 2, 0); const cone = new THREE.Mesh(new THREE.ConeGeometry(1.35, 0.4, 8, 1, true), fmat(c, { side: THREE.DoubleSide })); cone.position.y = h - 0.15; g.add(cone); },
   bike(g, w, d, h, c) {
-    for (const s of [-1, 1]) { const wh = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.02, 8, 32), mat('#1d1d1d')); wh.position.set(s * (w / 2 - 0.36), 0.36, 0); wh.rotation.y = 0; g.add(wh); }
+    for (const s of [-1, 1]) { const wh = new THREE.Mesh(new THREE.TorusGeometry(0.34, 0.02, 8, 32), fmat('#1d1d1d')); wh.position.set(s * (w / 2 - 0.36), 0.36, 0); wh.rotation.y = 0; g.add(wh); }
     B(g, w * 0.55, 0.03, 0.03, c, 0, 0.55, 0, { rz: 0.15 }); B(g, 0.03, 0.5, 0.03, c, -0.15, 0.6, 0, { rz: -0.3 }); B(g, 0.04, 0.03, d * 0.8, '#222', w / 2 - 0.42, 0.95, 0); B(g, 0.2, 0.04, 0.08, '#222', -0.25, 0.85, 0);
   },
   car(g, w, d, h, c) {
@@ -390,7 +425,8 @@ const BUILD = {
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) Cy(g, 0.32, 0.32, 0.22, '#1b1d20', sx * (w / 2 - 0.1), 0.32, sz * (d / 2 - 0.75), { rz: Math.PI / 2 });
   },
   radiator(g, w, d, h, c) { B(g, w, h, d, c, 0, 0.15 + h / 2, 0, { mo: { roughness: 0.4 } }); },
-  zone(g, w, d, h) { B(g, w, 0.01, d, '#e0a400', 0, 0.01, 0, { m: mat('#e0a400', { transparent: true, opacity: 0.35 }) }); },
+  // keep-clear zones: a muted terracotta wash, not a piece
+  zone(g, w, d, h) { B(g, w, 0.01, d, ZONE3D, 0, 0.01, 0, { m: mat(ZONE3D, { transparent: true, opacity: 0.3, depthWrite: false }) }); },
   console(g, w, d, h, c) { B(g, w, 0.04, d, c, 0, h - 0.02, 0); B(g, w - 0.04, 0.03, d - 0.04, c, 0, 0.18, 0); legs(g, w, d, h - 0.04, dk(c), 0.03, 0.03); },
   coatstand(g, w, d, h, c) { Cy(g, w * 0.4, w * 0.45, 0.03, c, 0, 0.015, 0); Cy(g, 0.015, 0.015, h, c, 0, h / 2, 0); for (let i = 0; i < 4; i++) B(g, 0.12, 0.012, 0.012, c, Math.cos(i * 1.57) * 0.05, h - 0.1, Math.sin(i * 1.57) * 0.05, { ry: -i * 1.57, rz: 0.4 }); },
 };
@@ -399,11 +435,11 @@ const BUILD = {
 const RUG_TEX = new Map();
 let rugsUsed = null;
 function rugMaterial(it) {
-  const D = def(it.ref), key = [it.ref, D.color, it.w, it.d].join('|');
+  const D = def(it.ref), col = muted3d(D.color), key = [it.ref, col, it.w, it.d].join('|');
   if (rugsUsed) rugsUsed.add(key);
   if (RUG_TEX.has(key)) return RUG_TEX.get(key);
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-it.w / 2 - 5} ${-it.d / 2} ${Number(it.w) + 10} ${Number(it.d)}" width="512" height="${Math.round(512 * it.d / (it.w + 10))}">${iconMarkup(D.shape, it.w, it.d, D.color, D.extra)}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-it.w / 2 - 5} ${-it.d / 2} ${Number(it.w) + 10} ${Number(it.d)}" width="512" height="${Math.round(512 * it.d / (it.w + 10))}">${iconMarkup(D.shape, it.w, it.d, col, D.extra)}</svg>`;
   const img = new Image();
   // resolves once the texture is on (or failed); exports wait for it
   m.userData.ready = new Promise(done => {
@@ -418,10 +454,40 @@ function rugMaterial(it) {
   return m;
 }
 
-/* One piece, placed on its floor with that floor's level at y0. */
-function pieceGroup(it, y0) {
-  const D = def(it.ref), g = new THREE.Group();
-  (BUILD[D.shape] || BUILD.cabinet)(g, it.w / 100, it.d / 100, (it.h || D.h) / 100, D.color, D.extra, it);
+/* Contact shadows: one soft radial blob (a canvas texture in the material cache, so clearMats
+ * disposes it), on a plane per piece sized to its footprint; its geometry goes with the furniture. */
+function blobMaterial() {
+  const key = 'contact-shadow';
+  if (MATS.has(key)) return MATS.get(key);
+  const c = document.createElement('canvas'); c.width = c.height = 128;
+  const g = c.getContext('2d'), gr = g.createRadialGradient(64, 64, 0, 64, 64, 64);
+  gr.addColorStop(0, 'rgba(0,0,0,1)'); gr.addColorStop(0.45, 'rgba(0,0,0,.7)'); gr.addColorStop(1, 'rgba(0,0,0,0)');
+  g.fillStyle = gr; g.fillRect(0, 0, 128, 128);
+  const m = new THREE.MeshBasicMaterial({ map: new THREE.CanvasTexture(c), color: 0x2a2018, transparent: true, opacity: 0.3, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1 });
+  MATS.set(key, m);
+  return m;
+}
+function contactShadow(g, w, d) {
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w * 1.25 + 0.12, d * 1.25 + 0.12), blobMaterial());
+  // just above a rug's top face (rugs are 12 mm), so pieces standing on rugs keep their shadow
+  m.rotation.x = -Math.PI / 2; m.position.y = 0.012; m.renderOrder = 1;
+  m.userData.contact = true; m.raycast = () => {};
+  g.add(m);
+}
+/* A piece's bounds without its contact shadow (selection outline). */
+function pieceBox(g, box = new THREE.Box3()) {
+  box.makeEmpty();
+  g.updateWorldMatrix(true, true);
+  g.traverse(o => { if (o.isMesh && !o.userData.contact) { o.geometry.computeBoundingBox(); box.union(o.geometry.boundingBox.clone().applyMatrix4(o.matrixWorld)); } });
+  return box;
+}
+
+/* One piece, placed on its floor with that floor's level at y0, in its neutral tone (rugs in a muted
+ * version of their colour). `contact` adds the contact shadow (on screen; not in the GLB). */
+function pieceGroup(it, y0, contact = true) {
+  const D = def(it.ref), g = new THREE.Group(), rug = isRug(it);
+  (BUILD[D.shape] || BUILD.cabinet)(g, it.w / 100, it.d / 100, (it.h || D.h) / 100, rug ? muted3d(D.color) : tone3d(D.color), D.extra, it);
+  if (contact && !rug && D.shape !== 'zone') contactShadow(g, it.w / 100, it.d / 100);
   const [X, Z] = toWorldXZ(it.f, it.x, it.y);
   g.position.set(X, y0 + (isRug(it) ? 0.001 : 0.003), Z);
   g.rotation.y = -it.rot * Math.PI / 180;
@@ -439,8 +505,8 @@ function buildFurniture() {
   if (V3.selBox) { V3.scene.remove(V3.selBox); V3.selBox.geometry.dispose(); V3.selBox.material.dispose(); V3.selBox = null; }
   const sel = V3.furniture.children.filter(g => S.sel.has(g.userData.id));
   if (sel.length) {
-    const box = new THREE.Box3(); sel.forEach(g => box.expandByObject(g));
-    V3.selBox = new THREE.Box3Helper(box, new THREE.Color('#ffc800')); V3.scene.add(V3.selBox);
+    const box = new THREE.Box3(), one = new THREE.Box3(); sel.forEach(g => box.union(pieceBox(g, one)));
+    V3.selBox = new THREE.Box3Helper(box, new THREE.Color(isDark() ? SEL3D.dark : SEL3D.light)); V3.scene.add(V3.selBox);
   }
   V3.needRender = true;
 }
@@ -510,7 +576,7 @@ function setup3dPointer(el) {
     if (S.view.snap && !e.altKey) { x = Math.round(x / 5) * 5; y = Math.round(y / 5) * 5; }
     it.x = round1(x); it.y = round1(y); V3.drag.moved = true;
     const g = V3.furniture.children.find(g => g.userData.id === it.id);
-    if (g) { const [X, Z] = toWorldXZ(it.f, it.x, it.y); g.position.x = X; g.position.z = Z; if (V3.selBox) V3.selBox.box.setFromObject(g); V3.needRender = true; }
+    if (g) { const [X, Z] = toWorldXZ(it.f, it.x, it.y); g.position.x = X; g.position.z = Z; if (V3.selBox) pieceBox(g, V3.selBox.box); V3.needRender = true; }
   });
   const up = e => {
     if (V3.walk) { V3.look = null; return; }
@@ -521,19 +587,110 @@ function setup3dPointer(el) {
   el.addEventListener('pointerup', up); el.addEventListener('pointercancel', up);
 }
 
+/* ---------- rooms and viewpoints ---------- */
+const EYE = 1.6;   // walking eye height, m
+
+/* A room's floor polygon (plan cm): the area its label is tied to or, for a label drawn outside
+ * every area (a small WC), the nearest area of the same kind that no other label claims. */
+function roomPoly(f, li) {
+  const F = PLAN[f], l = F.labels[li];
+  if (!l) return null;
+  if (l.area >= 0) return F.areas[l.area].p;
+  const claimed = new Set(F.labels.map(x => x.area));
+  let best = null, bd = 260;
+  F.areas.forEach((a, i) => {
+    if (claimed.has(i) || a.k !== l.k) return;
+    let cx = 0, cy = 0; for (let k = 0; k < a.p.length; k += 2) { cx += a.p[k]; cy += a.p[k + 1]; }
+    const d = Math.hypot(cx / (a.p.length / 2) - l.x, cy / (a.p.length / 2) - l.y);
+    if (d < bd) { bd = d; best = a.p; }
+  });
+  return best;
+}
+/* The rooms "Go to room" offers on floor f: indoor rooms first, then outside spaces; rooms under
+ * 1 m² and labels with no floor area (voids) are left out. {i: label index, name, outdoor, poly}. */
+function roomList(f) {
+  const out = PLAN[f].labels.map((l, i) => ({ i, name: l.n, outdoor: l.k === 'outdoor', poly: roomPoly(f, i) }))
+    .filter(r => r.poly && polyArea(r.poly) >= 1e4);
+  return [...out.filter(r => !r.outdoor), ...out.filter(r => r.outdoor)];
+}
+/* Can a person stand at plan point (x, y) on floor f with `r` cm clear all round? Walls, joinery,
+ * sanitaryware and off-plan cells block (the occupancy raster), and with `items` so do solid pieces. */
+function clearAt(f, x, y, r, items) {
+  const ok = (px, py) => { const c = cell(f, px, py); return c === 1 || c === 2; };
+  if (!ok(x, y)) return false;
+  for (let k = 0; k < 8; k++) { const a = k * Math.PI / 4; if (!ok(x + Math.cos(a) * r, y + Math.sin(a) * r)) return false; }
+  return !items || !items.some(it => containsPoint(it, x, y, r));
+}
+/*
+ * roomViewpoint(f, room) → where to stand in a room and which way to look, or null.
+ *   f     floor index
+ *   room  label index on that floor, or the room's name
+ * The best viewpoint is the clear point in the room (45 cm from walls, joinery and solid pieces,
+ * searched on a grid) with the longest unobstructed view along one of 16 directions (views may run
+ * on through doorways), looking along that view; as in the reference planner's floorGeom.
+ * Returns plan and world values:
+ *   x, y    plan point, cm             pos    [X, Y, Z] world camera position, m (Y = floor level + eye)
+ *   yaw     rad, the walker's convention (view direction (-sin yaw, 0, -cos yaw)); pitch 0
+ *   eye     eye height above the floor, m (EYE)
+ */
+function roomViewpoint(f, room) {
+  const F = PLAN[f]; if (!F) return null;
+  const li = typeof room === 'number' ? room : F.labels.findIndex(l => l.n === room);
+  const poly = roomPoly(f, li); if (!poly) return null;
+  // labels sharing one area (a garden and its terrace) each take the part nearer to them
+  const mates = F.labels.filter((l, i) => i !== li && roomPoly(f, i) === poly), me = F.labels[li];
+  const mine = (x, y) => mates.every(l => Math.hypot(l.x - x, l.y - y) >= Math.hypot(me.x - x, me.y - y));
+  const xs = poly.filter((_, k) => !(k % 2)), ys = poly.filter((_, k) => k % 2);
+  const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+  const step = Math.max(25, Math.min(x1 - x0, y1 - y0) / 8), DIRS = 16, items = floorItems(f).filter(solid);
+  const run = (x, y, a) => { const dx = Math.cos(a), dy = Math.sin(a); let d = 0; while (d < 1200 && clearAt(f, x + dx * (d + 15), y + dy * (d + 15), 0)) d += 15; return d; };
+  let best = null;
+  for (const [r, its] of [[45, items], [28, items], [28, null]]) {
+    for (let x = x0 + step / 2; x < x1; x += step) for (let y = y0 + step / 2; y < y1; y += step) {
+      if (!pointInPoly(x, y, poly) || !mine(x, y) || !clearAt(f, x, y, r, its)) continue;
+      for (let i = 0; i < DIRS; i++) { const a = i / DIRS * Math.PI * 2, d = run(x, y, a); if (!best || d > best.d) best = { x, y, a, d }; }
+    }
+    if (best) break;
+  }
+  // nowhere clear (a tiny or crowded room): stand at the label, looking down the plan
+  if (!best) best = { x: me.x, y: me.y, a: Math.PI / 2 };
+  const [X, Z] = toWorldXZ(f, best.x, best.y);
+  return { x: best.x, y: best.y, pos: [X, floorElev(f) + EYE, Z], yaw: Math.atan2(-Math.cos(best.a), -Math.sin(best.a)), pitch: 0, eye: EYE };
+}
+/* The room a walk starts in by default: the floor's main indoor room (one with dimensions). */
+function defaultRoom(f) {
+  const rooms = roomList(f), dims = rooms.find(r => !r.outdoor && PLAN[f].labels[r.i].dims);
+  return (dims || rooms[0] || { i: 0 }).i;
+}
+
 /* ---------- walk-through ---------- */
-function setWalk(on) {
+/* Walk on or off. `vp` (a roomViewpoint) says where to start; by default the floor's main room. */
+function setWalk(on, vp) {
   V3.walk = on; $('walkBtn').setAttribute('aria-pressed', String(on));
   $('walkHelp').hidden = !on;
   V3.controls.enabled = !on;
   if (on) {
-    const F = PLAN[S.view.floor];
-    const l = F.labels.filter(l => l.k !== 'outdoor').sort((a, b) => (b.dims ? 1 : 0) - (a.dims ? 1 : 0))[0] || F.labels[0];
-    const [X, Z] = toWorldXZ(S.view.floor, l.x, l.y + 120);
-    V3.camera.position.set(X, floorElev(S.view.floor) + 1.6, Z); V3.yaw = 0; V3.pitch = -0.08; V3.camera.near = 0.05; V3.camera.updateProjectionMatrix();
+    vp = vp || roomViewpoint(S.view.floor, defaultRoom(S.view.floor));
+    V3.camera.position.fromArray(vp.pos); V3.yaw = vp.yaw; V3.pitch = vp.pitch; V3.camera.near = 0.05; V3.camera.updateProjectionMatrix();
+    walkStep(0);
     $('view3d').focus();
   } else frame3d();
   V3.needRender = true;
+}
+/* "Go to room": walk from the room's best viewpoint. */
+function goToRoom(li) {
+  const vp = roomViewpoint(S.view.floor, li);
+  if (vp) setWalk(true, vp);
+}
+/* The Go to room menu lists the current floor's rooms (rebuilt when the floor changes). */
+let roomMenuFloor = -1;
+function renderRoomMenu() {
+  const el = $('roomGo'); if (!el || roomMenuFloor === S.view.floor) return;
+  roomMenuFloor = S.view.floor;
+  const rooms = roomList(S.view.floor), opt = r => `<option value="${Number(r.i)}">${esc(r.name)}</option>`;
+  const inside = rooms.filter(r => !r.outdoor), outside = rooms.filter(r => r.outdoor);
+  el.innerHTML = '<option value="">Go to room…</option>' + inside.map(opt).join('') + (outside.length ? `<optgroup label="Outside">${outside.map(opt).join('')}</optgroup>` : '');
+  el.value = '';
 }
 function walkStep(dt) {
   const k = V3.keys, sp = (k.has('shift') ? 3 : 1.4) * dt;
@@ -566,7 +723,7 @@ function exportScene() {
     const fl = new THREE.Group(); fl.name = F.name + ' floor'; fl.position.y = ELEV[fi];
     const b = floorGroup(fi, false, true); b.name = 'Building'; fl.add(b);
     const fu = new THREE.Group(); fu.name = 'Furniture';
-    for (const it of layout().items) if (it.f === fi) fu.add(pieceGroup(it, 0));
+    for (const it of layout().items) if (it.f === fi) fu.add(pieceGroup(it, 0, false));
     fl.add(fu); root.add(fl);
   });
   return root;
@@ -574,4 +731,4 @@ function exportScene() {
 function disposeExport(root) { disposeGroup(root); }
 
 // handles for automated checks
-Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RUG_TEX.size });
+Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RUG_TEX.size, roomViewpoint, roomList, tone3d, neutral3d, muted3d, EYE, floorElev, isRug });

@@ -32,11 +32,13 @@ three.js included, is inside the file. Work is saved in the browser.
   fit issues and pinned notes.
 - **3D.** *This floor*, or *Up to this floor* (every floor from the lower ground
   up to the one you are on, stacked like a dollhouse), with:
-  - colours that match the plan and the library;
+  - calm neutral furniture tones (light to dark as in the library; rugs keep a
+    muted colour), soft room lighting and contact shadows under pieces;
   - a camera that frames what is shown, whatever the pane's shape;
   - cutaway walls;
   - an "exploded" spread between floors;
-  - walk-through (WASD, drag to look);
+  - walk-through (WASD, drag to look), and *Go to room*, which starts the walk
+    at eye height from the room's best viewpoint;
   - drag pieces on the floor.
 - **Planning.**
   - Layout versions: duplicate, rename, delete.
@@ -61,8 +63,10 @@ node tests/run.mjs pdf  # only the tests whose "file › name" contains "pdf"
 
 `src/` holds the shell (`index.html`), `styles.css`, `plan-data.json`, the
 greyscale underlays and the JS modules. `build.mjs` inlines the CSS, the data,
-`vendor/` (three.js r147 plus OrbitControls and GLTFExporter, MIT) and the app
-code into one HTML file.
+`vendor/` (three.js r147 plus OrbitControls, GLTFExporter and RoomEnvironment,
+MIT, licence in `vendor/three-LICENSE.txt`) and the app code into one HTML file.
+`vendor/RoomEnvironment.js` is `examples/js/environments/RoomEnvironment.js`
+from the three@0.147.0 npm package, unchanged; it lights the 3D view.
 
 `scripts/vectorize.py` regenerates `src/plan-data.json` and `src/underlay/`
 from `assets/agent-plan.gif`. It needs Python with `opencv-python`, `numpy`

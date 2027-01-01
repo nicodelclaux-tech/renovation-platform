@@ -193,8 +193,8 @@ export async function glbWallTopsIgnoreTheme() {
     planner.v3.disposeExport(g);
     return [...out];
   });
-  assert(cols.includes('2b2f34'), 'light wall-top colour used: ' + cols.join());
-  assert(!cols.includes('3a4048'), 'dark wall-top colour not used');
+  assert(cols.includes('2f2924'), 'light wall-top colour used: ' + cols.join());
+  assert(!cols.includes('4a4038'), 'dark wall-top colour not used');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 

@@ -248,6 +248,8 @@ svg{fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-l
 .toolbar.compact .toggles .lbl{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
 .opacity{display:inline-flex;align-items:center;gap:8px;background:var(--panel);border:1px solid var(--line);border-radius:var(--rs);height:32px;padding:0 10px;font-size:12px;font-weight:500;color:var(--sub)}
 .opacity input{width:90px;accent-color:var(--ink)}
+.roomgo{height:32px;border:1px solid var(--line);border-radius:var(--rs);background:var(--panel);color:var(--ink);font:500 13px var(--font);padding:0 8px;cursor:pointer;max-width:180px}
+.roomgo:hover{background:var(--hover)}
 .br{right:12px;bottom:12px;display:flex;flex-direction:column;gap:8px;align-items:flex-end}
 .minimap{width:150px;height:170px;background:var(--panel);border:1px solid var(--line);border-radius:8px;box-shadow:var(--shadow);color:var(--ink);cursor:pointer;stroke:none}
 .minimap .mmi{fill:var(--accent);stroke:none}
@@ -395,6 +397,7 @@ kbd{font:700 12px var(--font);background:var(--panel2);border:1px solid var(--li
 @media (pointer:coarse){
   :root{--stath:44px}
   .seg button,.toolbar .seg button{height:44px;min-width:44px;justify-content:center}
+  .roomgo{height:44px}
   .icon{width:44px;height:44px}
   .btn{height:44px;min-width:44px;justify-content:center}
   .projname{height:44px}

@@ -85,6 +85,7 @@ function renderFloors() {
     b.onclick = () => setFloor(i); nav.append(b);
   });
   for (const b of nav.children) b.setAttribute('aria-pressed', String(+b.dataset.floor === S.view.floor));
+  renderRoomMenu();
 }
 function setFloor(i) {
   if (i === S.view.floor || !PLAN[i]) return;
@@ -941,6 +942,8 @@ function bindUI() {
   $('cutawayBtn').onclick = () => { V3.cutaway = !V3.cutaway; $('cutawayBtn').setAttribute('aria-pressed', String(V3.cutaway)); mark3d(true); };
   $('walkBtn').onclick = () => setWalk(!V3.walk);
   $('frameBtn').onclick = () => { if (V3.walk) setWalk(false); frame3d(); };
+  // after a choice the menu gives up focus, so WASD and the arrows reach the walker
+  $('roomGo').onchange = e => { const v = e.target.value; e.target.value = ''; e.target.blur(); if (v !== '') goToRoom(+v); };
   bindInspector(); bindDivider(); bindLayoutMenu(); bindModal(); bindKeys();
   for (const b of document.querySelectorAll('[data-toggle]')) b.setAttribute('aria-pressed', String(!!S.view[b.dataset.toggle]));
   $('legend').innerHTML = `<span><i style="background:transparent;border:2px dashed var(--bad)"></i>Fit issue</span><span><i style="background:repeating-linear-gradient(45deg,#3c8dbc55 0 2px,transparent 2px 5px);border:1px dashed #3c8dbc"></i>Space needed</span><span><i style="background:#1f6f8b"></i>Distance</span>`;
