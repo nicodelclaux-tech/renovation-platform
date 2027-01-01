@@ -7172,8 +7172,8 @@ Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RU
 
   /* What is indoors on floor fi, on a grid of CELL cm. The traced areas stop short of the fitted joinery
    * (and leave slivers round it) and some glazed walls are traced only as joinery, so indoors is whatever
-   * cannot be reached from outside the plan without crossing a wall, an opening, an indoor area or
-   * joinery (all but the lightwell, traced as one); gardens and terraces can be reached.
+   * cannot be reached from outdoors (beyond the plan, or a garden, terrace or courtyard) without crossing
+   * a wall, an opening, an indoor area or joinery (all but the lightwell, traced as one).
    * { has(x, y) (plan cm), rects: [[x0, y0, x1, y1]] plan cm }; cached (the plan never changes). */
   const ceil_CELL = 5, ceil_PAD = 50, ceil_INDOORS = new Map();
   const ceil_indoors = fi => {
@@ -7191,6 +7191,9 @@ Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RU
     };
     for (let i = 0; i < W; i++) { visit(i, 0); visit(i, H - 1); }
     for (let j = 0; j < H; j++) { visit(0, j); visit(W - 1, j); }
+    // a walled-in courtyard has no way in from the border: start from the outdoor areas too
+    const gardens = F.areas.filter(a => a.k === 'outdoor');
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) if (gardens.some(a => pointInPoly(at(i), at(j), a.p))) visit(i, j);
     while (queue.length) { const j = queue.pop(), i = queue.pop(); visit(i - 1, j); visit(i + 1, j); visit(i, j - 1); visit(i, j + 1); }
     const has = (x, y) => {
       const i = Math.floor((x + ceil_PAD) / C), j = Math.floor((y + ceil_PAD) / C);
@@ -7238,6 +7241,8 @@ Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RU
             const t = (k + 0.5) / steps, px = x + dx * t, py = y + dy * t;
             const keep = k < steps && !solid(px + n[0], py + n[1]) && indoor(px + n[0] * 4, py + n[1] * 4);
             if (keep && from === null) from = k;
+            // runs under 10 cm (ends of thin lintels and mullions, jogs in the tracing) would only stud the crown
+            if (!keep && from !== null && (k - from) * L / steps < 10) from = null;
             if (!keep && from !== null) {
               const at = q => [x + dx * q / steps, y + dy * q / steps];
               kept.push({ a: { p: at(from) }, b: { p: at(k) }, n, starts: from === 0, ends: k === steps });
@@ -7301,13 +7306,13 @@ Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RU
 
   /* Only while walking: the overview looks down into the rooms, and exports leave ceilings out. Nothing
    * here casts shadows (a casting ceiling would shut the sun out of every room); both receive them, so a
-   * cornice is sunlit only where its wall is. A down face gets little of the room light, so the warm
-   * white carries a glow of its own that brings it up to near the walls' brightness. */
+   * cornice is sunlit only where its wall is. A down face gets little of the room light: a lighter white
+   * and a small glow of its own keep it calm, a little below the walls, and still shaded by the light. */
   BUILDING_PARTS.push({
     name: 'ceilings',
     build(ctx) {
       if (!ctx.walking) return [];
-      const H = ctx.F.ceil / 100, white = ctx.mat('#efebe4', { roughness: 0.92, emissive: '#c4c0b8' });
+      const H = ctx.F.ceil / 100, white = ctx.mat('#fbf8f3', { roughness: 0.92, emissive: '#606060' });
       return [ceil_ceiling(ctx, H), ceil_cornice(ctx, H)].map(g => {
         const m = new THREE.Mesh(g, white); m.receiveShadow = true; return m;
       });

@@ -158,3 +158,80 @@ export async function ceilingOverJoinery() {
   assert(sampled > 200, 'joinery points sampled: ' + sampled);
   assert.equal(errors.join('\n'), '', 'page errors');
 }
+
+// The ceiling is lit by the room's light, with only a small glow of its own: with the lights out it goes
+// dark (an exposure change can't tell the two apart: it scales a glow just as much).
+export async function ceilingIsLit() {
+  const { page, errors } = await open3d();
+  await toggleWalk(page);
+  const r = await page.evaluate(() => {
+    const V = planner.v3, f = planner.state.view.floor, F = planner.plan[f], L = F.labels.find(l => l.dims && l.k !== 'outdoor' && l.area >= 0);
+    V.wp = { x: L.x, y: L.y }; V.pitch = 1.2; V.placeWalker();
+    const gl = V.renderer.domElement, c = document.createElement('canvas'); c.width = gl.width; c.height = gl.height;
+    const g = c.getContext('2d');
+    const luma = () => {
+      V.renderer.render(V.scene, V.camera); g.drawImage(gl, 0, 0);
+      const p = g.getImageData(c.width / 2 | 0, c.height / 2 | 0, 1, 1).data;
+      return 0.2126 * p[0] + 0.7152 * p[1] + 0.0722 * p[2];
+    };
+    const lit = luma(), env = V.scene.environment, sun = V.sun.intensity;
+    V.scene.environment = null; V.sun.intensity = 0;
+    const unlit = luma();
+    V.scene.environment = env; V.sun.intensity = sun; V.needRender = true;
+    return { lit, unlit };
+  });
+  assert(r.lit > 140 && r.lit < 200, 'a calm ceiling, a little below the walls: ' + JSON.stringify(r));
+  assert(r.unlit < r.lit * 0.45, 'mostly lit by the room, not by itself: ' + JSON.stringify(r));
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// An outdoor area walled in on every side (a courtyard) is still open to the sky. The plan has none, so
+// one of the top floor's rooms is turned into one before its ceiling is first built.
+export async function noCeilingOverCourtyard() {
+  const { page, errors } = await open3d();
+  await helpers(page);
+  await page.evaluate(() => {
+    planner.plan[4].areas.find(a => a.k === 'bath').k = 'outdoor';
+    planner.state.view.floor = 4; planner.v3.dirtyBuild = true; planner.v3.needRender = true;
+  });
+  await rebuilt(page);
+  await toggleWalk(page);
+  const r = await page.evaluate(() => {
+    const F = planner.plan[4], l = F.labels.find(l => l.k === 'bath');
+    const up = (x, y) => upRay((F.origin[0] + x) / 100, 1.6, (F.origin[1] + y) / 100);
+    const bed = F.labels.find(l => l.k === 'bed');
+    return { floor: planner.state.view.floor, courtyard: up(l.x, l.y), room: up(bed.x, bed.y) };
+  });
+  assert.equal(r.floor, 4, 'top floor');
+  assert(r.room !== null, 'the bedroom keeps its ceiling');
+  assert.equal(r.courtyard, null, 'open sky over the courtyard');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// Runs shorter than 10 cm (the ends of thin lintels and mullions, jogs in the tracing) get no cornice.
+export async function noCorniceStubs() {
+  const { page, errors } = await open3d();
+  await toggleWalk(page);
+  const n = await page.evaluate(() => planner.plan.length);
+  for (let f = 0; f < n; f++) {
+    await page.evaluate(f => { planner.state.view.floor = f; planner.v3.dirtyBuild = true; planner.v3.needRender = true; }, f);
+    await rebuilt(page);
+    const r = await page.evaluate(() => {
+      const F = planner.plan[planner.state.view.floor], low = F.ceil / 100 - 0.08;
+      let edges = 0; const stubs = [];
+      planner.v3.building.traverse(o => {
+        const p = o.isMesh && o.geometry.attributes.position; if (!p) return;
+        // the cornice's lowest edges lie along the wall face, 8 cm under the ceiling
+        for (let i = 0; i < p.count; i += 3) for (const [a, b] of [[i, i + 1], [i + 1, i + 2], [i + 2, i]]) {
+          if (Math.abs(p.getY(a) - low) > 1e-4 || Math.abs(p.getY(b) - low) > 1e-4) continue;
+          const L = Math.hypot(p.getX(a) - p.getX(b), p.getZ(a) - p.getZ(b));
+          if (L > 0.001) { edges++; if (L < 0.095) stubs.push(+L.toFixed(3)); }
+        }
+      });
+      return { edges, stubs };
+    });
+    assert(r.edges > 10, `floor ${f}: cornice edges found: ${r.edges}`);
+    assert.equal(r.stubs.length, 0, `floor ${f}: cornice stubs ${r.stubs.slice(0, 8)}`);
+  }
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
