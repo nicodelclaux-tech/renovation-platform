@@ -275,14 +275,13 @@ function floorGroup(fi, cutaway, light, exporting = false) {
     const m = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: wallH, bevelEnabled: false }), wallMats);
     m.rotation.x = -Math.PI / 2; m.castShadow = m.receiveShadow = true; grp.add(m);
   }
-  // lintels, sills and glazing in wall openings
+  // lintels and sills in wall openings (the windows part adds the frames and glass)
   for (const [gx, gy, gw, gh, win] of F.gaps) {
     const [cx, cz] = toWorldXZ(fi, gx + gw / 2, gy + gh / 2);
     const W = gw / 100, D = gh / 100;
     if (!cutaway && F.ceil / 100 > 2.15) { const l = new THREE.Mesh(new THREE.BoxGeometry(W, F.ceil / 100 - 2.1, D), wallMats[1]); l.position.set(cx, 2.1 + (F.ceil / 100 - 2.1) / 2, cz); l.castShadow = true; grp.add(l); }
     if (win) {
       const sill = new THREE.Mesh(new THREE.BoxGeometry(W, 0.85, D), wallMats[1]); sill.position.set(cx, 0.425, cz); grp.add(sill);
-      if (!cutaway) { const thin = W < D ? [0.02, D] : [W, 0.02]; const gl = new THREE.Mesh(new THREE.BoxGeometry(thin[0], 1.25, thin[1]), mat('#a9cbe0', { transparent: true, opacity: 0.32, roughness: 0.05, metalness: 0.1 })); gl.position.set(cx, 0.85 + 0.625, cz); grp.add(gl); }
     }
   }
   // building parts: meshes merge with the rest, anything else (lights) is kept as it is
