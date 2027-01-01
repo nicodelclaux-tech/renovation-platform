@@ -3,8 +3,11 @@
  * The back of every piece is at the top (-y).
  * ------------------------------------------------------------------------- */
 
+/* '#rrggbb' or the short '#rgb' form (expanded, so '#ddd' is #dddddd). */
 function hexToRgb(h) {
-  const n = parseInt(h.replace('#', ''), 16);
+  let x = h.replace('#', '');
+  if (x.length === 3) x = x.replace(/./g, c => c + c);
+  const n = parseInt(x, 16);
   return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
 }
 function shade(h, amt) {

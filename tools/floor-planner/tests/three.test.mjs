@@ -318,7 +318,9 @@ export async function furnitureTonesAreNeutral() {
     const noBlob = pieces.filter(g => !V.isRug(it(g.userData.id)) && !g.children.some(c => c.userData.contact)).map(g => it(g.userData.id).ref);
     // blobs are sized to the footprint (a quarter larger, plus a 12 cm soft edge)
     const sized = pieces.filter(g => !V.isRug(it(g.userData.id))).every(g => { const b = g.children.find(c => c.userData.contact).geometry.parameters, i = it(g.userData.id); return Math.abs(b.width - (i.w / 100 * 1.25 + 0.12)) < 1e-6 && Math.abs(b.height - (i.d / 100 * 1.25 + 0.12)) < 1e-6; });
-    return { bad: [...new Set(bad)], cream, walnut, n: pieces.length, noBlob, sized };
+    // short hex literals in the piece builders read as their long form
+    const shortHex = ['#ddd', '#888', '#555'].map(c => V.neutral3d(c) === V.neutral3d(c.replace(/\w/g, d => d + d)) ? '' : c).join('');
+    return { bad: [...new Set(bad)], cream, walnut, n: pieces.length, noBlob, sized, shortHex, ddd: V.neutral3d('#ddd') };
   });
   assert(r.n > 3, 'pieces shown: ' + r.n);
   assert.equal(r.bad.join(), '', 'every furniture material is a warm neutral');
@@ -326,6 +328,8 @@ export async function furnitureTonesAreNeutral() {
   assert.equal(r.walnut, '#5e4b3d', 'a walnut colour takes the dark walnut');
   assert.equal(r.noBlob.join(), '', 'every non-rug piece has a contact shadow');
   assert(r.sized, 'contact shadows sized to their footprints');
+  assert.equal(r.shortHex, '', '3-digit hex colours map like their 6-digit form');
+  assert(parseInt(r.ddd.slice(1, 3), 16) > 200, '#ddd stays light on the ramp: ' + r.ddd);
   // a furniture rebuild disposes the old blobs' geometry; a theme switch disposes the shared blob material
   const disposed = await page.evaluate(async () => {
     const V = planner.v3, blobs = []; V.furniture.traverse(o => { if (o.userData.contact) blobs.push(o); });
