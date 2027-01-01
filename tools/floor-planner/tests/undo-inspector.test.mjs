@@ -1,5 +1,5 @@
 // Undo/redo and inspector correctness: edits land on the right piece, first clicks register,
-// note edits and wall colours are undoable, nudges survive a quick undo, selection is pruned,
+// note edits are undoable, nudges survive a quick undo, selection is pruned,
 // cancelled gestures roll back, and 3D clicks on another floor switch floors properly.
 import { open, assert, STORE_KEY } from './helpers.mjs';
 
@@ -38,10 +38,10 @@ export async function inspectorEditStaysOnItsPiece() {
   await clickItem(page, 'iA');
   assert.equal(await page.evaluate(() => [...planner.state.sel].join()), 'iA', 'A selected');
   assert.equal(await page.getAttribute('#inspector', 'data-target'), 'iA', 'inspector bound to A');
-  await page.fill('#fPrice', '450');
+  await page.fill('#fNotes', 'Linen');
   await clickItem(page, 'iB');
-  assert.equal(String((await getItem(page, 'iA')).price), '450', 'price went to A');
-  assert.equal(String((await getItem(page, 'iB')).price), '', 'B untouched');
+  assert.equal((await getItem(page, 'iA')).notes, 'Linen', 'notes went to A');
+  assert.equal((await getItem(page, 'iB')).notes, '', 'B untouched');
   assert.equal(await page.evaluate(() => [...planner.state.sel].join()), 'iB', 'B now selected');
 
   // a rename typed into the panel, then a click on empty canvas
@@ -58,14 +58,13 @@ export async function inspectorEditStaysOnItsPiece() {
 export async function firstClickAfterFieldEditRegisters() {
   const { page, errors } = await openSeeded();
   await clickItem(page, 'iA');
-  const btn = await page.$('#inspector [data-status="buy"]');
-  await page.fill('#fPrice', '300');
-  await page.click('#inspector [data-status="buy"]');
+  const btn = await page.$('#inspector [data-act="rotR"]');
+  await page.fill('#fLink', 'https://example.com/chair');
+  await page.click('#inspector [data-act="rotR"]');
   const a = await getItem(page, 'iA');
-  assert.equal(String(a.price), '300', 'price set');
-  assert.equal(a.status, 'buy', 'status set by the first click');
-  assert(await btn.evaluate(b => b.isConnected), 'status button kept, not rebuilt');
-  assert.equal(await page.getAttribute('#inspector [data-status="buy"]', 'aria-pressed'), 'true', 'button state toggled');
+  assert.equal(a.link, 'https://example.com/chair', 'link set');
+  assert.equal(a.rot, 90, 'rotated by the first click');
+  assert(await btn.evaluate(b => b.isConnected), 'button kept, not rebuilt');
 
   await page.fill('#fNotes', 'Check delivery');
   await page.click('#inspector [data-act="lock"]');
@@ -141,15 +140,9 @@ export async function quickUndoAfterNudgeUndoesOnlyTheNudge() {
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
-// 5. Undo prunes a stale comparison and selections on other floors.
-export async function undoPrunesCompareAndOffFloorSelection() {
+// 5. Undo prunes selections on other floors.
+export async function undoPrunesOffFloorSelection() {
   const { page, errors } = await openSeeded();
-  await page.click('#layoutBtn'); await page.click('[data-lact="dup"]');
-  assert.equal(await page.evaluate(() => planner.state.view.compare), 'L1', 'comparing with the original');
-  await page.click('#undoBtn');
-  assert.equal(await page.evaluate(() => planner.state.project.active), 'L1', 'back on L1');
-  assert.equal(await page.evaluate(() => planner.state.view.compare), null, 'comparison cleared');
-
   await clickItem(page, 'iA');
   await page.selectOption('#fFloor', '2');
   assert.equal(await page.evaluate(() => planner.state.view.floor), 2, 'followed the piece');
@@ -210,33 +203,6 @@ export async function cancelledGesturesRollBack() {
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
-// 7. A wall colour change is undoable and the 3D walls repaint.
-export async function wallColourIsUndoable() {
-  const { page, errors } = await openSeeded();
-  await page.click('[data-mode="3d"]'); await page.waitForTimeout(800);
-  const c0 = await page.evaluate(() => planner.state.project.settings.walls.g);
-  await page.dispatchEvent('#wallColor', 'pointerdown');
-  await page.focus('#wallColor');
-  await page.evaluate(() => { const w = document.getElementById('wallColor'); w.value = '#aa2200'; w.dispatchEvent(new Event('input', { bubbles: true })); w.dispatchEvent(new Event('change', { bubbles: true })); });
-  await page.waitForTimeout(300);
-  assert.equal(await page.evaluate(() => planner.state.project.settings.walls.g), '#aa2200', 'colour applied');
-  assert.equal(await undoTitle(page), 'Undo wall colour (Ctrl/⌘ Z)', 'one wall colour step');
-  const wallHex = () => page.evaluate(() => {
-    const out = new Set();
-    planner.v3.building.traverse(o => { if (Array.isArray(o.material) && o.material.length === 2) out.add('#' + o.material[1].color.getHexString()); });
-    return [...out];
-  });
-  assert((await wallHex()).includes('#aa2200'), 'walls painted');
-  await page.click('#undoBtn'); await page.waitForTimeout(300);
-  assert.equal(await page.evaluate(() => planner.state.project.settings.walls.g), c0, 'colour undone');
-  assert.equal(await page.inputValue('#wallColor'), c0, 'picker shows the restored colour');
-  const hex = await wallHex();
-  assert(!hex.includes('#aa2200'), 'walls repainted after undo: ' + hex.join());
-  await page.click('#redoBtn'); await page.waitForTimeout(300);
-  assert((await wallHex()).includes('#aa2200'), 'walls repainted after redo');
-  assert.equal(errors.join('\n'), '', 'page errors');
-}
-
 // 8. In house scope a 3D click on a piece on another floor switches floor and rebuilds the walls.
 export async function houseScopeClickSwitchesFloor() {
   const { page, errors } = await open();
@@ -266,8 +232,6 @@ export async function houseScopeClickSwitchesFloor() {
   assert.equal(await page.evaluate(() => planner.state.view.floor), target.f, 'view floor follows the piece');
   assert.equal(await page.evaluate(() => [...planner.state.sel].join()), target.id, 'piece selected');
   assert.equal(await page.evaluate(() => planner.v3.building.children.length), target.f + 1, 'building rebuilt for the new floor');
-  const wall = await page.evaluate(() => planner.state.project.settings.walls[['lg', 'g', 'f1', 'f2', 'f3'][planner.state.view.floor]]);
-  assert.equal(await page.inputValue('#wallColor'), wall, 'wall colour picker follows the floor');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
@@ -285,44 +249,26 @@ export async function inspectorEditCommitsBefore3dClick() {
   });
   await page.waitForTimeout(500);
   await clickItem(page, 'iA');
-  await page.fill('#fPrice', '450');
+  await page.fill('#fNotes', 'Linen');
   const b = await projectPoint(page, 'iB');
   await page.mouse.click(b.x, b.y); await page.waitForTimeout(200);
   assert.equal(await page.evaluate(() => [...planner.state.sel].join()), 'iB', 'B selected in 3D');
-  assert.equal(String((await getItem(page, 'iA')).price), '450', 'price committed to A');
-  assert.equal(String((await getItem(page, 'iB')).price), '', 'B untouched');
+  assert.equal((await getItem(page, 'iA')).notes, 'Linen', 'notes committed to A');
+  assert.equal((await getItem(page, 'iB')).notes, '', 'B untouched');
 
-  // edit B's price, then drag B itself in 3D: the edit commits first, the drag is its own step
-  await page.fill('#fPrice', '120');
+  // edit B's notes, then drag B itself in 3D: the edit commits first, the drag is its own step
+  await page.fill('#fNotes', 'Oak');
   const b0 = await getItem(page, 'iB'), q = await projectPoint(page, 'iB');
   await page.mouse.move(q.x, q.y); await page.mouse.down();
   await page.mouse.move(q.x + 40, q.y + 25, { steps: 6 }); await page.mouse.up();
   await page.waitForTimeout(200);
   const b1 = await getItem(page, 'iB');
-  assert.equal(String(b1.price), '120', 'price committed to B');
+  assert.equal(b1.notes, 'Oak', 'notes committed to B');
   assert(b1.x !== b0.x || b1.y !== b0.y, 'B dragged in 3D');
   assert.equal(await undoTitle(page), 'Undo move (Ctrl/⌘ Z)', 'drag recorded as its own step');
   await page.click('#undoBtn');
   const b2 = await getItem(page, 'iB');
-  assert.equal(JSON.stringify([b2.x, b2.y, String(b2.price)]), JSON.stringify([b0.x, b0.y, '120']), 'undo reverts only the drag');
-  assert.equal(await undoTitle(page), 'Undo set price (Ctrl/⌘ Z)', 'then the price');
-  assert.equal(errors.join('\n'), '', 'page errors');
-}
-
-// 3 + 7. Pressing the wall colour picker while typing a note keeps the note's undo step.
-export async function noteEditSurvivesPressOnWallColour() {
-  const { page, errors } = await openSeeded();
-  await page.click('[data-mode="split"]'); await page.waitForTimeout(800);
-  await page.keyboard.press('n');
-  const p = await toScreen(page, 650, 800);
-  await page.mouse.click(p.x, p.y);
-  await page.keyboard.type('check radiator');
-  const w = await page.evaluate(() => { const b = document.getElementById('wallColor').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; });
-  await page.mouse.move(w.x, w.y); await page.mouse.down(); await page.waitForTimeout(100);
-  await page.keyboard.press('Escape'); await page.mouse.up(); await page.waitForTimeout(200);
-  assert.equal(await undoTitle(page), 'Undo edit note (Ctrl/⌘ Z)', 'edit note step recorded');
-  await page.click('#undoBtn');
-  assert.equal(await page.evaluate(() => planner.layout().notes.slice(-1)[0].text), '', 'undo clears the text');
-  assert.equal(await undoTitle(page), 'Undo add note (Ctrl/⌘ Z)', 'then add note');
+  assert.equal(JSON.stringify([b2.x, b2.y, b2.notes]), JSON.stringify([b0.x, b0.y, 'Oak']), 'undo reverts only the drag');
+  assert.equal(await undoTitle(page), 'Undo edit notes (Ctrl/⌘ Z)', 'then the notes');
   assert.equal(errors.join('\n'), '', 'page errors');
 }

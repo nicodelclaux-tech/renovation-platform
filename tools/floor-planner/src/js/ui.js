@@ -3,13 +3,7 @@
  * ------------------------------------------------------------------------- */
 
 const LIB = { tab: 'mine', cat: 'all', filter: 'all', q: '' };
-const STATUS = [['owned', 'Owned'], ['buy', 'To buy'], ['consider', 'Considering']];
-const SWATCHES = ['#eadfca', '#c9b8a0', '#8a949c', '#5d6b78', '#2f3033', '#a47b52', '#7a5a3c', '#d8d5ce', '#6f7f73', '#b3603a', '#c9a98a', '#3d6e9e'];
 const NOTE_KINDS = [['keep', 'Keep'], ['compromise', 'Compromise'], ['unplaced', 'Unplaced'], ['note', 'Note']];
-/* A price is empty or a number >= 0, kept as a string like the field. */
-const cleanPrice = v => { const n = parseFloat(v); return Number.isFinite(n) ? String(Math.max(0, n)) : ''; };
-const money = v => '£' + Math.round(v).toLocaleString('en-GB');
-
 /* A pinned note left empty is dropped once it is no longer selected. Its add step goes with it
  * (or, if that step is not the latest, nothing is recorded), so it never costs an undo step. */
 let lastNote = null;
@@ -99,12 +93,10 @@ function setFloor(i) {
   if (V3.ready) { mark3d(true); if (V3.walk) setWalk(false); }
   renderAll();
   autoFrame3d();
-  $('wallColor').value = (S.project.settings.walls || {})[PLAN[i].id] || '#efebe4';
 }
-/* After S.project was replaced (undo/redo, Open project, reset): settings outside the plan (wall
- * colours) may differ, and a restored empty note is selected again so it is dropped once left. */
+/* After S.project was replaced (undo/redo, Open project, reset): the 3D scene is rebuilt, and a
+ * restored empty note is selected again so it is dropped once left. */
 function afterHistory() {
-  $('wallColor').value = (S.project.settings.walls || {})[PLAN[S.view.floor].id] || '#efebe4';
   clearMats();
   if (V3.ready) mark3d(true);
   const empty = layout().notes.find(n => n.id !== S.selNote && !(n.text || '').trim());
@@ -258,7 +250,7 @@ function itemPanel(it) {
   const src = it.measured ? SOURCE_INFO.Measured : D.own && SOURCE_INFO[D.q];
   const gaps = sideGaps(it, 600);
   const g = v => v === Infinity || v > 600 ? '–' : Math.round(v) + ' cm';
-  return `<div class="ihead"><div class="thumb">${iconThumb({ ...D, w: it.w, d: it.d, color: it.color })}</div><div style="flex:1">
+  return `<div class="ihead"><div class="thumb">${iconThumb({ ...D, w: it.w, d: it.d })}</div><div style="flex:1">
     <input class="ititle" id="fName" value="${esc(itemName(it))}" maxlength="${NAME_MAX}" aria-label="Name">
     <div class="isub">${esc(room ? room.n : 'Outside the rooms')} · ${esc(PLAN[it.f].name)} floor ${src ? `<span class="badge ${esc(src[0])}">${esc(src[1])}</span>` : ''}</div></div></div>
   ${D.hint ? `<div class="note-hint">${esc(D.hint)}</div>` : ''}
@@ -284,14 +276,9 @@ function itemPanel(it) {
     ${['Back', 'Right', 'Front', 'Left'].map((n, i) => `<div class="kpi"><span>${n}</span><b style="font-size:15px">${g(gaps[i].d)}</b></div>`).join('')}
   </div>
   <h3>Fit check</h3>${issueList(it)}
-  <h3>Finish</h3>
-  <div class="swatches">${SWATCHES.map(c => `<button type="button" class="sw${(it.color || '').toLowerCase() === c ? ' on' : ''}" style="background:${esc(c)}" data-color="${esc(c)}" aria-label="Colour ${esc(c)}"></button>`).join('')}
-    <input type="color" class="swpick" id="fColor" value="${esc(it.color || D.color)}" aria-label="Custom colour"></div>
-  <h3>Plan &amp; budget</h3>
-  <div class="seg" role="group" aria-label="Status" style="width:100%">${STATUS.map(([k, n]) => `<button type="button" style="flex:1;justify-content:center" data-status="${esc(k)}" aria-pressed="${it.status === k}">${esc(n)}</button>`).join('')}</div>
-  <div class="fields two" style="margin-top:8px">
-    <label class="f">Price<span class="unit" data-u="£"><input id="fPrice" type="number" min="0" step="1" value="${esc(it.price)}" placeholder="0"></span></label>
-    <label class="f">Link<input id="fLink" type="url" maxlength="${TEXT_MAX}" value="${esc(it.link)}" placeholder="https://"></label>
+  <h3>Link &amp; notes</h3>
+  <div class="fields two">
+    <label class="f full">Link<input id="fLink" type="url" maxlength="${TEXT_MAX}" value="${esc(it.link)}" placeholder="https://"></label>
     <label class="f full">Notes<textarea id="fNotes" maxlength="${TEXT_MAX}" placeholder="Fabric, delivery date, what to check…">${esc(it.notes)}</textarea></label>
   </div>
   <h3>Actions</h3>
@@ -304,13 +291,11 @@ function itemPanel(it) {
 }
 
 function multiPanel(sel) {
-  const total = sel.reduce((a, i) => a + (+i.price || 0), 0);
   const al = [['left', 'Left edges'], ['hcenter', 'Centres across'], ['right', 'Right edges'], ['top', 'Top edges'], ['vcenter', 'Centres down'], ['bottom', 'Bottom edges']];
   return `<h3>${sel.length} pieces selected</h3>
-  <div class="kpis"><div class="kpi"><b>${sel.length}</b><span>pieces</span></div><div class="kpi"><b>${money(total)}</b><span>priced</span></div><div class="kpi"><b>${sel.filter(i => fitIssues(i).length).length}</b><span>with issues</span></div></div>
+  <div class="kpis"><div class="kpi"><b>${sel.length}</b><span>pieces</span></div><div class="kpi"><b>${sel.filter(i => fitIssues(i).length).length}</b><span>with issues</span></div></div>
   <h3>Align</h3><div class="row">${al.map(([k, n]) => `<button class="btn sm" type="button" data-align="${k}">${n}</button>`).join('')}</div>
   <h3>Distribute</h3><div class="row"><button class="btn sm" type="button" data-dist="x" ${sel.length < 3 ? 'disabled' : ''}>Evenly across</button><button class="btn sm" type="button" data-dist="y" ${sel.length < 3 ? 'disabled' : ''}>Evenly down</button></div>
-  <h3>Set status</h3><div class="seg" style="width:100%">${STATUS.map(([k, n]) => `<button type="button" style="flex:1;justify-content:center" data-status="${esc(k)}">${esc(n)}</button>`).join('')}</div>
   <h3>Actions</h3><div class="row"><button class="btn sm" type="button" data-act="rotR">Rotate 90°</button><button class="btn sm" type="button" data-act="dup">Duplicate</button><button class="btn sm" type="button" data-act="lock">${sel.every(i => i.locked) ? 'Unlock all' : 'Lock all'}</button><button class="btn sm danger" type="button" data-act="del">Remove</button></div>
   <ul class="issues" style="margin-top:14px">${sel.map(i => `<li class="${fitIssues(i).length ? '' : 'ok'}"><button type="button" data-pick="${esc(i.id)}">${esc(itemName(i))}</button></li>`).join('')}</ul>`;
 }
@@ -333,10 +318,9 @@ function measurePanel(m) {
 function floorPanel() {
   const F = PLAN[S.view.floor], items = floorItems(), iss = allIssues(items);
   const notes = layout().notes.filter(n => n.f === S.view.floor);
-  const spend = items.filter(i => i.status !== 'owned').reduce((a, i) => a + (+i.price || 0), 0);
   const rooms = F.labels.filter(l => l.dims || l.k !== 'outdoor');
   return `<h3>${esc(F.name)} floor</h3>
-  <div class="kpis"><div class="kpi"><b>${items.length}</b><span>pieces</span></div><div class="kpi"><b style="color:${iss.length ? 'var(--bad)' : 'var(--ok)'}">${iss.length}</b><span>fit issues</span></div><div class="kpi"><b>${money(spend)}</b><span>to spend</span></div></div>
+  <div class="kpis"><div class="kpi"><b>${items.length}</b><span>pieces</span></div><div class="kpi"><b style="color:${iss.length ? 'var(--bad)' : 'var(--ok)'}">${iss.length}</b><span>fit issues</span></div></div>
   <h3>Rooms</h3><div class="rooms">${rooms.map(l => `<div class="room"><span>${esc(l.n)}</span><span>${esc(l.dims || '')}</span></div>`).join('')}<div class="room"><span>Ceiling height</span><span>${(F.ceil / 100).toFixed(2)} m${S.view.floor === 1 ? ' (on plan)' : ' (est.)'}</span></div></div>
   ${iss.length ? `<h3>Fit issues</h3><ul class="issues">${iss.map(x => `<li><button type="button" data-pick="${esc(x.it.id)}"><b>${esc(itemName(x.it))}</b> – ${esc(x.iss.map(issueText).join('; '))}</button></li>`).join('')}</ul>` : ''}
   <h3>Pinned notes</h3>${notes.length ? `<div class="notes-list">${notes.map((n, i) => `<button type="button" class="notecard" data-note-pick="${esc(n.id)}"><i class="kind-${esc(n.kind)}">${i + 1}</i><span>${esc(n.text || 'Empty note')}</span></button>`).join('')}</div>` : '<p class="intro">None on this floor. Use the pin tool (N) to add one.</p>'}
@@ -365,9 +349,7 @@ function bindInspector() {
     else if (id === 'fY') num(t, it, (i, v) => { i.y = clamp(v, XY_MIN, XY_MAX); t.value = round1(i.y); }, 'Move');
     else if (id === 'fRot') num(t, it, (i, v) => { i.rot = ((v % 360) + 360) % 360; }, 'Rotate');
     else if (id === 'fFloor' && it) { const f = +t.value; change('Move to floor', () => { const l = PLAN[f].labels.find(l => l.dims) || PLAN[f].labels[0]; it.f = f; it.x = l.x; it.y = l.y; }); setFloor(f); S.sel = new Set([it.id]); renderAll(); }
-    else if (id === 'fColor' && it) change('Change colour', () => { it.color = t.value; });
     else if (id === 'fName' && it) change('Rename', () => { const v = t.value.trim().slice(0, NAME_MAX); it.name = v && v !== def(it.ref).name ? v : ''; });
-    else if (id === 'fPrice' && it) change('Set price', () => { it.price = cleanPrice(t.value); t.value = it.price; });
     else if (id === 'fLink' && it) change('Set link', () => { it.link = t.value.trim().slice(0, TEXT_MAX); });
     else if (id === 'fNotes' && it) change('Edit notes', () => { it.notes = t.value.slice(0, TEXT_MAX); });
     else if (id === 'noteText' && T.note) { T.note.text = t.value.slice(0, TEXT_MAX); noteCommit(); }
@@ -379,9 +361,7 @@ function bindInspector() {
   el.addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     const T = inspTarget(), sel = T.items;
-    if (b.dataset.color) change('Change colour', () => sel.forEach(i => { i.color = b.dataset.color; }));
-    else if (b.dataset.status) change('Set status', () => sel.forEach(i => { i.status = b.dataset.status; }));
-    else if (b.dataset.kind) { const n = T.note; if (n) change('Change note type', () => { n.kind = b.dataset.kind; }); }
+    if (b.dataset.kind) { const n = T.note; if (n) change('Change note type', () => { n.kind = b.dataset.kind; }); }
     else if (b.dataset.pick) { const it = layout().items.find(i => i.id === b.dataset.pick); if (it) { if (it.f !== S.view.floor) setFloor(it.f); S.sel = new Set([it.id]); focusItem(it); renderAll(); } }
     else if (b.dataset.notePick) { S.selNote = b.dataset.notePick; S.sel.clear(); renderAll(); }
     else if (b.dataset.align) alignSel(b.dataset.align);
@@ -486,10 +466,7 @@ function layoutMenuHtml() {
   return `<div class="mh">Layouts</div>` + S.project.layouts.map(l => `<button class="mi${l.id === S.project.active ? ' cur' : ''}" type="button" data-layout="${esc(l.id)}" role="menuitem">${esc(l.name)}<small>${l.items.length} pieces</small></button>`).join('') +
     `<hr><button class="mi" type="button" data-lact="dup" role="menuitem">Duplicate this layout</button>
     <button class="mi" type="button" data-lact="new" role="menuitem">New empty layout</button>
-    <button class="mi" type="button" data-lact="rename" role="menuitem">Rename this layout…</button>
-    <div class="mh">Compare</div>` + S.project.layouts.filter(l => l.id !== S.project.active).map(l => `<button class="mi${S.view.compare === l.id ? ' cur' : ''}" type="button" data-compare="${esc(l.id)}" role="menuitem">Show “${esc(l.name)}” as outlines</button>`).join('') +
-    (S.view.compare ? '<button class="mi" type="button" data-compare="" role="menuitem">Hide comparison</button>' : '') +
-    (S.project.layouts.length < 2 ? '<p class="hint" style="padding:0 10px 6px">Duplicate the layout to try an alternative, then compare the two.</p>' : '') +
+    <button class="mi" type="button" data-lact="rename" role="menuitem">Rename this layout…</button>` +
     (S.project.layouts.length > 1 ? `<hr><button class="mi" type="button" data-lact="del" role="menuitem" style="color:var(--bad)">Delete this layout…</button>` : '');
 }
 /* Open or close a popup menu (open undefined: toggle). render fills it before it opens;
@@ -504,11 +481,11 @@ function popMenu(m, b, render, open, refocus) {
 function toggleMenu(open, refocus) { popMenu($('layoutMenu'), $('layoutBtn'), renderLayoutMenu, open, refocus); }
 function moreMenu(open, refocus) { popMenu($('moreMenu'), $('moreBtn'), renderMoreMenu, open, refocus); syncFade($('moreMenu')); }
 /* What the header has no room for at 980 px and below; .ph entries only on phones (≤560 px),
- * where the Layouts, List & budget and Help buttons are gone from the header. */
+ * where the Layouts and Help buttons are gone from the header. */
 function renderMoreMenu() {
   const mi = (k, label, cls = '') => `<button class="mi${cls}" type="button" role="menuitem" data-more="${k}">${label}</button>`;
   $('moreMenu').innerHTML = mi('rename', 'Rename project…') + mi('split', 'Split view', S.view.mode === 'split' ? ' cur' : '') +
-    mi('list', 'List &amp; budget', ' ph') + mi('palette', 'Command palette') + mi('help', 'Shortcuts and help', ' ph') +
+    mi('palette', 'Command palette') + mi('help', 'Shortcuts and help', ' ph') +
     `<div class="ph"><hr>${layoutMenuHtml()}</div>`;
 }
 async function renameProject() {
@@ -516,7 +493,7 @@ async function renameProject() {
   if (v) change('Rename project', () => { S.project.name = v; });
 }
 function duplicateLayout() {
-  change('Duplicate layout', () => { const c = JSON.parse(JSON.stringify(layout())); c.id = uid('L'); c.name = suffixName(layout().name, ' (copy)'); c.items.forEach(i => { i.id = uid('i'); }); S.project.layouts.push(c); S.view.compare = S.project.active; S.project.active = c.id; S.sel.clear(); });
+  change('Duplicate layout', () => { const c = JSON.parse(JSON.stringify(layout())); c.id = uid('L'); c.name = suffixName(layout().name, ' (copy)'); c.items.forEach(i => { i.id = uid('i'); }); S.project.layouts.push(c); S.project.active = c.id; S.sel.clear(); });
 }
 function bindLayoutMenu() {
   $('layoutBtn').onclick = e => { e.stopPropagation(); toggleMenu(); };
@@ -534,18 +511,17 @@ function bindLayoutMenu() {
   $('moreMenu').addEventListener('click', e => {
     const b = e.target.closest('button'); if (!b) return;
     moreMenu(false, true);
-    const a = { rename: renameProject, split: () => setMode(S.view.mode === 'split' ? '2d' : 'split'), list: listDialog, palette: paletteDialog, help: shortcutsDialog }[b.dataset.more];
+    const a = { rename: renameProject, split: () => setMode(S.view.mode === 'split' ? '2d' : 'split'), palette: paletteDialog, help: shortcutsDialog }[b.dataset.more];
     if (a) a(); else layoutAction(b);
   });
 }
 /* A chosen entry of the layout menu (in either menu). */
 async function layoutAction(b) {
-  if (b.dataset.layout) { S.project.active = b.dataset.layout; if (S.view.compare === b.dataset.layout) S.view.compare = null; S.sel.clear(); save(); renderAll(); toast('Switched to ' + layout().name); }
-  else if ('compare' in b.dataset) { S.view.compare = b.dataset.compare || null; renderPlan(); }
+  if (b.dataset.layout) { S.project.active = b.dataset.layout; S.sel.clear(); save(); renderAll(); toast('Switched to ' + layout().name); }
   else if (b.dataset.lact === 'dup') duplicateLayout();
   else if (b.dataset.lact === 'new') change('New layout', () => { const c = { id: uid('L'), name: 'Layout ' + (S.project.layouts.length + 1), items: [], notes: [], measures: [] }; S.project.layouts.push(c); S.project.active = c.id; S.sel.clear(); });
   else if (b.dataset.lact === 'rename') { const v = await promptDialog('Rename layout', 'Name', layout().name); if (v) change('Rename layout', () => { layout().name = v; }); }
-  else if (b.dataset.lact === 'del') { if (await confirmDialog('Delete layout?', `“${layout().name}” and its ${layout().items.length} pieces will be removed. You can undo this.`, 'Delete')) change('Delete layout', () => { S.project.layouts = S.project.layouts.filter(l => l.id !== S.project.active); S.project.active = S.project.layouts[0].id; if (S.view.compare === S.project.active) S.view.compare = null; S.sel.clear(); }); }
+  else if (b.dataset.lact === 'del') { if (await confirmDialog('Delete layout?', `“${layout().name}” and its ${layout().items.length} pieces will be removed. You can undo this.`, 'Delete')) change('Delete layout', () => { S.project.layouts = S.project.layouts.filter(l => l.id !== S.project.active); S.project.active = S.project.layouts[0].id; S.sel.clear(); }); }
 }
 
 /* ---------- dialogs ---------- */
@@ -618,11 +594,10 @@ function customDialog() {
     <label class="f">Width (cm)<input id="cW" type="number" min="5" max="1000" value="100" required></label>
     <label class="f">Depth (cm)<input id="cD" type="number" min="5" max="1000" value="50" required></label>
     <label class="f">Height (cm)<input id="cH" type="number" min="1" max="400" value="75" required></label>
-    <label class="f">Colour<input id="cC" type="color" value="#b9b3a6"></label>
   </div><div class="mfoot"><button class="btn" type="button" data-m="0">Cancel</button><button class="btn primary" type="submit">Add to library and plan</button></div></form>`, 'narrow');
   $('cform').onsubmit = e => {
     e.preventDefault();
-    const d = { id: uid('c:'), name: $('cName').value.trim().slice(0, NAME_MAX) || 'Custom piece', cat: $('cCat').value, shape: $('cShape').value, w: +$('cW').value, d: +$('cD').value, h: +$('cH').value, color: $('cC').value, extra: {}, own: false, custom: true };
+    const d = { id: uid('c:'), name: $('cName').value.trim().slice(0, NAME_MAX) || 'Custom piece', cat: $('cCat').value, shape: $('cShape').value, w: +$('cW').value, d: +$('cD').value, h: +$('cH').value, color: '#b9b3a6', extra: {}, own: false, custom: true };
     closeModal();
     change('Create custom piece', () => { S.project.custom.push(d); });
     LIB.tab = 'catalogue'; LIB.cat = 'custom'; addItem(d.id);
@@ -635,45 +610,7 @@ function shortcutsDialog() {
   <h3 style="font-size:13px;margin:18px 0 6px">How to use it</h3><div class="about">
   <p>Drag pieces from <b>My furniture</b> or the <b>Library</b> onto the plan. Drag to move, use the round handle to rotate and the square handles to resize. Pieces snap to walls, to the 5 cm grid and into line with each other.</p>
   <p>Red dashed outlines mean a piece crosses a wall, sits on joinery or overlaps another piece. Hatched zones show the space a piece needs in front of it. Blue dimensions show the clear distance to the nearest wall or piece.</p>
-  <p>Use <b>Layouts</b> to try alternatives side by side, and <b>List &amp; budget</b> to track what to buy. Everything saves in this browser; export a project file to move it to another device.</p></div>`, 'wide');
-}
-
-/* ---------- list & budget ---------- */
-function listDialog() {
-  const items = layout().items;
-  const total = st => items.filter(i => i.status === st).reduce((a, i) => a + (+i.price || 0), 0);
-  const rows = PLAN.map((F, f) => {
-    const its = items.filter(i => i.f === f); if (!its.length) return '';
-    return `<tr class="grp"><td colspan="6">${esc(F.name)} floor · ${its.length} pieces</td></tr>` + its.map(i => {
-      const room = roomAt(f, i.x, i.y), iss = fitIssues(i);
-      return `<tr><td><b>${esc(itemName(i))}</b><div class="cmeta">${esc(room ? room.n : '')}${iss.length ? ' · <span style="color:var(--bad)">' + esc(issueText(iss[0])) + '</span>' : ''}</div></td><td class="num">${Number(i.w)} × ${Number(i.d)}</td>
-      <td><select data-lst="${esc(i.id)}">${STATUS.map(([k, n]) => `<option value="${esc(k)}"${i.status === k ? ' selected' : ''}>${esc(n)}</option>`).join('')}</select></td>
-      <td><input class="price" data-lpr="${esc(i.id)}" type="number" min="0" value="${esc(i.price)}" placeholder="£"></td>
-      <td>${/^https:\/\//.test(i.link || '') ? `<a href="${esc(i.link)}" target="_blank" rel="noopener">Link</a>` : ''}</td>
-      <td><button class="btn sm ghost" type="button" data-goto="${esc(i.id)}">Show</button></td></tr>`;
-    }).join('');
-  }).join('');
-  const unplaced = [...DEFS.values()].filter(d => d.own && d.qty - placedCount(d.id) > 0);
-  openModal('List & budget', `<div class="totals">
-    <div class="kpi"><b>${items.length}</b><span>pieces in “${esc(layout().name)}”</span></div>
-    <div class="kpi"><b id="kBuy">${money(total('buy'))}</b><span>to buy</span></div>
-    <div class="kpi"><b id="kConsider">${money(total('consider'))}</b><span>considering</span></div>
-    <div class="kpi"><b>${unplaced.reduce((a, d) => a + d.qty - placedCount(d.id), 0)}</b><span>owned, not placed</span></div></div>
-    <div style="overflow-x:auto"><table class="list"><thead><tr><th>Piece</th><th class="num">Size cm</th><th>Status</th><th>Price</th><th>Link</th><th></th></tr></thead><tbody>${rows || '<tr><td colspan="6" class="empty">No pieces yet.</td></tr>'}</tbody></table></div>
-    ${unplaced.length ? `<h3 style="font-size:13px;margin:20px 0 6px">Owned but not placed</h3><table class="list"><tbody>${unplaced.map(d => `<tr><td><b>${esc(d.name)}</b><div class="cmeta">${esc(d.hint || '')}</div></td><td class="num">${Number(d.w)} × ${Number(d.d)}</td><td class="num">${Number(d.qty - placedCount(d.id))} of ${Number(d.qty)}</td><td><button class="btn sm" type="button" data-addref="${esc(d.id)}">Place</button></td></tr>`).join('')}</tbody></table>` : ''}
-    <div class="mfoot"><button class="btn" type="button" id="csvBtn">Download CSV</button></div>`, 'wide');
-  const body = $('modalBody');
-  body.onchange = e => {
-    const t = e.target, id = t.dataset.lst || t.dataset.lpr; const it = items.find(i => i.id === id); if (!it) return;
-    change(t.dataset.lst ? 'Set status' : 'Set price', () => { if (t.dataset.lst) it.status = t.value; else { it.price = cleanPrice(t.value); t.value = it.price; } });
-    $('kBuy').textContent = money(total('buy')); $('kConsider').textContent = money(total('consider'));
-  };
-  body.onclick = e => {
-    const b = e.target.closest('button'); if (!b) return;
-    if (b.dataset.goto) { const it = items.find(i => i.id === b.dataset.goto); closeModal(); if (it) { if (S.view.mode === '3d') setMode('2d'); if (it.f !== S.view.floor) setFloor(it.f); S.sel = new Set([it.id]); focusItem(it); renderAll(); } }
-    if (b.dataset.addref) { closeModal(); addItem(b.dataset.addref); }
-    if (b.id === 'csvBtn') exportCSV();
-  };
+  <p>Use <b>Layouts</b> to try alternatives. Everything saves in this browser; export a project file to move it to another device.</p></div>`, 'wide');
 }
 
 /* ---------- command palette ---------- */
@@ -684,7 +621,7 @@ function commands() {
     ['Fit floor to screen', fitView, '0'], ['Toggle grid', () => setToggle('grid'), 'G'], ['Toggle snapping', () => setToggle('snap'), 'S'],
     ['Toggle clearance zones', () => setToggle('clearances'), 'C'], ['Toggle distances', () => setToggle('dims'), 'D'], ['Toggle original drawing', () => setToggle('underlay'), 'O'],
     ['Measure', () => setTool('measure'), 'M'], ['Pin a note', () => setTool('note'), 'N'],
-    ['List & budget', listDialog], ['Export…', exportDialog], ['Make a custom piece', customDialog], ['Shortcuts and tips', shortcutsDialog, '?'],
+    ['Export…', exportDialog], ['Make a custom piece', customDialog], ['Shortcuts and tips', shortcutsDialog, '?'],
     ['Duplicate this layout', duplicateLayout], ['Undo', undo, '⌘Z'], ['Redo', redo, '⇧⌘Z'],
     ['Reset to the move-in proposal…', resetProject],
   ];
@@ -716,7 +653,7 @@ function paletteDialog() {
 
 async function resetProject() {
   if (!await confirmDialog('Reset to the move-in proposal?', 'Your layouts are replaced by the original proposal. You can undo this.', 'Reset')) return;
-  change('Reset project', () => { const keep = S.project.name; S.project = defaultProject(); S.project.name = keep; S.sel.clear(); S.view.compare = null; });
+  change('Reset project', () => { const keep = S.project.name; S.project = defaultProject(); S.project.name = keep; S.sel.clear(); });
   afterHistory(); renderAll();
 }
 
@@ -805,7 +742,7 @@ function bindUI() {
   $('zoomOut').onclick = () => zoomAt(0.8, svgW / 2, svgH / 2);
   $('zoomFit').onclick = fitView;
   $('undoBtn').onclick = undo; $('redoBtn').onclick = redo;
-  $('listBtn').onclick = listDialog; $('exportBtn').onclick = exportDialog; $('paletteBtn').onclick = paletteDialog; $('helpBtn').onclick = shortcutsDialog;
+  $('exportBtn').onclick = exportDialog; $('paletteBtn').onclick = paletteDialog; $('helpBtn').onclick = shortcutsDialog;
   $('customBtn').onclick = customDialog;
   $('warnBtn').onclick = () => { S.sel.clear(); S.selNote = null; S.selMeasure = null; renderAll(); setDrawer('right'); };
   $('projName').maxLength = NAME_MAX;
@@ -852,16 +789,6 @@ function bindUI() {
   $('cutawayBtn').onclick = () => { V3.cutaway = !V3.cutaway; $('cutawayBtn').setAttribute('aria-pressed', String(V3.cutaway)); mark3d(true); };
   $('walkBtn').onclick = () => setWalk(!V3.walk);
   $('frameBtn').onclick = () => { if (V3.walk) setWalk(false); frame3d(); };
-  // one undo step per picker session: snapshot when it is opened, record when it is closed
-  const wall = $('wallColor');
-  // pointerdown comes before the focus moves: commit a focused inspector field (e.g. note text) first
-  let wallTok = null;
-  const wallBegin = () => { blurInspector(); if (!owns(wallTok)) wallTok = begin(); };
-  const wallCommit = () => { if (owns(wallTok)) commit('Wall colour'); wallTok = null; };
-  wall.addEventListener('pointerdown', wallBegin); wall.addEventListener('focus', wallBegin);
-  wall.oninput = e => { wallBegin(); S.project.settings.walls[PLAN[S.view.floor].id] = e.target.value; clearMats(); mark3d(true); };
-  wall.onchange = wallCommit; wall.addEventListener('blur', wallCommit);
-
   bindInspector(); bindLayoutMenu(); bindModal(); bindKeys();
   for (const b of document.querySelectorAll('[data-toggle]')) b.setAttribute('aria-pressed', String(!!S.view[b.dataset.toggle]));
   $('legend').innerHTML = `<span><i style="background:transparent;border:2px dashed var(--bad)"></i>Fit issue</span><span><i style="background:repeating-linear-gradient(45deg,#3c8dbc55 0 2px,transparent 2px 5px);border:1px dashed #3c8dbc"></i>Space needed</span><span><i style="background:#2b6cb0"></i>Distance</span>`;

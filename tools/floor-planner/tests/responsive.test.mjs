@@ -1,4 +1,4 @@
-// Responsive layout: the header never overlaps from 320 to 1440 px, every feature is reachable on a
+// Responsive layout: the header never overlaps from 320 to 1440 px, every header feature is reachable on a
 // phone, touch targets are big enough, the plan fits clear of its floating chrome, toasts stay
 // off open dialogs, library badges stay on one line and plan labels never overprint each other.
 import { open, assert, devices } from './helpers.mjs';
@@ -39,13 +39,9 @@ export async function compactHeaderUsesShortLabels() {
   const st = await page.evaluate(() => ({
     floors: [...document.querySelectorAll('#floors button')].map(b => b.innerText.trim()).join(','),
     floorNames: [...document.querySelectorAll('#floors button')].map(b => b.getAttribute('aria-label')).join(','),
-    listText: document.getElementById('listBtn').innerText.trim(),
-    listName: document.getElementById('listBtn').getAttribute('aria-label'),
   }));
   assert.equal(st.floors, 'LG,G,1,2,3', 'short floor codes');
   assert.equal(st.floorNames, 'Lower ground floor,Ground floor,First floor,Second floor,Third floor', 'full floor names kept as labels');
-  assert.equal(st.listText, '', 'List & budget is icon-only');
-  assert.equal(st.listName, 'List & budget', 'List & budget keeps its name');
   // a long layout name is cut with an ellipsis inside the layout button
   await page.evaluate(n => { planner.layout().name = n; planner.renderAll(); }, LONG_NAME);
   const ln = await page.evaluate(() => { const s = document.getElementById('layoutName'), cs = getComputedStyle(s); return { shown: !!s.getClientRects().length, cut: s.scrollWidth > s.clientWidth, ell: cs.textOverflow, w: s.getBoundingClientRect().width }; });
@@ -90,9 +86,6 @@ export async function phoneReachesEveryFeature() {
   assert.equal(await page.evaluate(() => planner.state.view.floor), 4, 'tapped the third floor');
   const more = async item => { await page.tap('#moreBtn'); await page.waitForSelector('#moreMenu:not([hidden])'); await page.tap(`#moreMenu ${item}`); await page.waitForTimeout(150); };
   const title = () => page.evaluate(() => !document.getElementById('modal').hidden && document.getElementById('modalTitle').textContent);
-  await more('[data-more="list"]');
-  assert.equal(await title(), 'List & budget', 'List & budget opens from the More menu');
-  await page.tap('#modalClose');
   await more('[data-more="palette"]');
   assert.equal(await page.evaluate(() => document.getElementById('modal').classList.contains('palette')), true, 'palette opens');
   await page.keyboard.press('Escape');
@@ -102,10 +95,6 @@ export async function phoneReachesEveryFeature() {
   const n0 = await page.evaluate(() => planner.state.project.layouts.length);
   await more('[data-lact="dup"]');
   assert.equal(await page.evaluate(() => planner.state.project.layouts.length), n0 + 1, 'layout duplicated from the More menu');
-  await more('[data-compare=""]');
-  assert.equal(await page.evaluate(() => planner.state.view.compare), null, 'comparison hidden');
-  await more('[data-compare]:not([data-compare=""])');
-  assert(await page.evaluate(() => !!planner.state.view.compare), 'comparison shown');
   await more('[data-more="rename"]');
   await page.fill('#pval', 'Our house');
   await page.tap('#modal button[type=submit]');
@@ -132,7 +121,7 @@ export async function moreMenuKeyboard() {
   assert.equal(await act(), 'moreBtn', 'focus back on the button');
   // the phone-only entries stay out of the menu while their buttons are in the header
   await page.keyboard.press('Enter');
-  assert.equal(await page.evaluate(() => [...document.querySelectorAll('#moreMenu [data-more="list"], #moreMenu [data-lact]')].some(b => b.getClientRects().length)), false, 'no duplicates of header buttons');
+  assert.equal(await page.evaluate(() => [...document.querySelectorAll('#moreMenu [data-lact]')].some(b => b.getClientRects().length)), false, 'no duplicates of header buttons');
   await page.mouse.click(300, 600);
   assert.equal(await page.evaluate(() => document.getElementById('moreMenu').hidden), true, 'a press outside closes');
   assert.equal(errors.join('\n'), '', 'page errors');
@@ -322,10 +311,10 @@ export async function toastsStayOffDialogs() {
     const { page, errors } = await open({ viewport: { width: w, height: h } });
     // a toast shown just before a dialog opens
     await page.evaluate(() => planner.toast('Undid add armchair'));
-    await page.evaluate(() => document.getElementById('listBtn').click());
+    await page.evaluate(() => document.getElementById('exportBtn').click());
     let s = await modalAndToasts(page);
     assert(s.toasts.length >= 1, 'toast shown');
-    assert(s.toasts.every(t => !hit(t, s.m) && t.t >= 0), `${w}: toast clear of the List dialog ${JSON.stringify(s)}`);
+    assert(s.toasts.every(t => !hit(t, s.m) && t.t >= 0), `${w}: toast clear of the Export dialog ${JSON.stringify(s)}`);
     await page.keyboard.press('Escape');
     // a toast raised while a tall dialog is open
     await page.evaluate(() => document.getElementById('helpBtn').click());

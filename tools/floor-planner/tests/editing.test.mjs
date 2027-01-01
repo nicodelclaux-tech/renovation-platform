@@ -1,4 +1,4 @@
-// Editing behaviour: spent library cards, live list totals, double-click rotate, price clamp,
+// Editing behaviour: spent library cards, double-click rotate,
 // locked pieces kept on delete, lock label, palette, empty notes, project name, 3D add placement,
 // library focus and capped fit-issue text.
 import { readFileSync } from 'node:fs';
@@ -41,23 +41,6 @@ export async function spentCardsAreClickable() {
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
-// 2. List & budget totals follow status and price edits inside the dialog.
-export async function listTotalsUpdateLive() {
-  const { page, errors } = await openWith(two());
-  await page.click('#listBtn');
-  await page.fill('[data-lpr="iA"]', '200');
-  await page.keyboard.press('Tab');
-  assert.equal(await page.textContent('#kConsider'), '£200', 'considering total');
-  await page.selectOption('[data-lst="iA"]', 'buy');
-  assert.equal(await page.textContent('#kBuy'), '£200', 'to buy total');
-  assert.equal(await page.textContent('#kConsider'), '£0', 'considering emptied');
-  await page.fill('[data-lpr="iA"]', '-30');
-  await page.keyboard.press('Tab');
-  assert.equal(await page.textContent('#kBuy'), '£0', 'negative price clamps to zero');
-  assert.equal(await page.inputValue('[data-lpr="iA"]'), '0', 'field shows the clamped price');
-  assert.equal(errors.join('\n'), '', 'page errors');
-}
-
 // 3. Double-click rotates a piece; on empty canvas it fits the view.
 export async function doubleClickRotates() {
   const { page, errors } = await openWith(two());
@@ -74,22 +57,6 @@ export async function doubleClickRotates() {
   assert((await page.evaluate(() => planner.cam.s)) !== s0, 'view refitted on empty canvas');
   assert.equal((await getItem(page, 'iA')).rot, 180, 'empty double-click rotates nothing');
   assert.equal(errors.join('\n'), '', 'page errors');
-}
-
-// 4. Negative or empty prices are clamped in the inspector.
-export async function priceIsClamped() {
-  const { page } = await openWith(two());
-  const p = await itemPoint(page, 'iA');
-  await page.mouse.click(p.x, p.y);
-  await page.fill('#fPrice', '-45');
-  await page.keyboard.press('Enter');
-  assert.equal(String((await getItem(page, 'iA')).price), '0', 'negative becomes 0');
-  await page.fill('#fPrice', '');
-  await page.keyboard.press('Enter');
-  assert.equal(String((await getItem(page, 'iA')).price), '', 'empty stays empty');
-  await page.fill('#fPrice', '12.5');
-  await page.keyboard.press('Enter');
-  assert.equal(String((await getItem(page, 'iA')).price), '12.5', 'valid price kept');
 }
 
 // 5. Locked pieces survive Delete, Backspace and Remove; the others go.
@@ -225,9 +192,6 @@ export async function overlapTextIsCapped() {
   assert((await page.textContent('#inspector .issues')).includes('+2 more'), 'inspector shows the cap');
   assert(!(await page.textContent('#inspector .issues')).includes('Chair D'), 'fourth name hidden');
   assert((await page.textContent('#inspector .issues')).includes('Overlaps Chair A, Chair B, Chair C +2 more'), 'capped wording');
-  await page.click('#listBtn');
-  const row = await page.textContent('#modalBody tr:has([data-lst="iA"])');
-  assert(row.includes('+2 more') && !row.includes('Chair D'), 'list dialog capped: ' + row);
 }
 
 // 13. An empty note abandoned inside another edit (add piece) leaves no undo step of its own.

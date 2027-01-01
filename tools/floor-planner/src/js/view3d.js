@@ -2,7 +2,7 @@
  * 3D view (three.js r147, bundled). Metres in world space.
  * Plan (x, y) cm on floor F → world (X, Z) = ((origin + xy) / 100), Y up.
  * Furniture local frame: width on X, depth on Z, back at -Z.
- * Colours are authored in sRGB and lit in linear space, so a piece's 3D colour matches its swatch.
+ * Colours are authored in sRGB and lit in linear space, so a piece's 3D colour matches its catalogue colour.
  * ------------------------------------------------------------------------- */
 
 // must run before any THREE.Color or material is made
@@ -13,8 +13,8 @@ const V3 = {
   renderer: null, scene: null, camera: null, controls: null, building: null, furniture: null, selBox: null,
   dirtyBuild: true, dirtyFurn: true, needRender: true, keys: new Set(), yaw: 0, pitch: 0, lastT: 0, drag: null,
 };
-/* Light intensities and exposure, tuned so a flat-lit top face renders close to its sRGB swatch. */
-// (lit with linear colours: measured sofa seat top 167,172,175 against its swatch 138,148,156)
+/* Light intensities and exposure, tuned so a flat-lit top face renders close to its sRGB colour. */
+// (lit with linear colours: measured sofa seat top 167,172,175 against its colour 138,148,156)
 const LIGHT = { hemi: 0.45, sun: 0.72, fill: 0.18, exposure: 0.8 };
 const ELEV = (() => { const e = []; let acc = 0; for (const F of PLAN) { e.push(acc); acc += F.ceil + 30; } return e.map(v => v / 100); })();
 const SLAB = 0.3;
@@ -34,7 +34,7 @@ function mat(color, o = {}) {
   return MATS.get(key);
 }
 function disposeMaterial(m) { if (m.map) m.map.dispose(); m.dispose(); }
-/* Drop every cached material (theme, wall colour, undo/redo); callers mark the scene for a rebuild. */
+/* Drop every cached material (theme, undo/redo); callers mark the scene for a rebuild. */
 function clearMats() { for (const m of MATS.values()) disposeMaterial(m); MATS.clear(); }
 
 /* Procedural textures for floors. */
@@ -179,8 +179,7 @@ function floorGroup(fi, cutaway, light) {
     m.rotation.x = -Math.PI / 2; m.castShadow = m.receiveShadow = true; grp.add(m);
   }
   // walls
-  const wc = (S.project.settings.walls || {})[F.id] || '#efebe4';
-  const wallMats = [mat(!light && isDark() ? '#3a4048' : '#2b2f34', { roughness: 0.9 }), mat(wc, { roughness: 0.92 })];
+  const wallMats = [mat(!light && isDark() ? '#3a4048' : '#2b2f34', { roughness: 0.9 }), mat('#efebe4', { roughness: 0.92 })];
   for (const g of F.walls) {
     const sh = new THREE.Shape(shapeFrom(g[0], fi));
     for (const hole of g.slice(1)) sh.holes.push(new THREE.Path(shapeFrom(hole, fi)));
@@ -399,11 +398,11 @@ const BUILD = {
 const RUG_TEX = new Map();
 let rugsUsed = null;
 function rugMaterial(it) {
-  const D = def(it.ref), key = [it.ref, it.color, it.w, it.d].join('|');
+  const D = def(it.ref), key = [it.ref, D.color, it.w, it.d].join('|');
   if (rugsUsed) rugsUsed.add(key);
   if (RUG_TEX.has(key)) return RUG_TEX.get(key);
   const m = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 1 });
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-it.w / 2 - 5} ${-it.d / 2} ${Number(it.w) + 10} ${Number(it.d)}" width="512" height="${Math.round(512 * it.d / (it.w + 10))}">${iconMarkup(D.shape, it.w, it.d, it.color || D.color, D.extra)}</svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${-it.w / 2 - 5} ${-it.d / 2} ${Number(it.w) + 10} ${Number(it.d)}" width="512" height="${Math.round(512 * it.d / (it.w + 10))}">${iconMarkup(D.shape, it.w, it.d, D.color, D.extra)}</svg>`;
   const img = new Image();
   // resolves once the texture is on (or failed); exports wait for it
   m.userData.ready = new Promise(done => {
@@ -421,7 +420,7 @@ function rugMaterial(it) {
 /* One piece, placed on its floor with that floor's level at y0. */
 function pieceGroup(it, y0) {
   const D = def(it.ref), g = new THREE.Group();
-  (BUILD[D.shape] || BUILD.cabinet)(g, it.w / 100, it.d / 100, (it.h || D.h) / 100, it.color || D.color, D.extra, it);
+  (BUILD[D.shape] || BUILD.cabinet)(g, it.w / 100, it.d / 100, (it.h || D.h) / 100, D.color, D.extra, it);
   const [X, Z] = toWorldXZ(it.f, it.x, it.y);
   g.position.set(X, y0 + (isRug(it) ? 0.001 : 0.003), Z);
   g.rotation.y = -it.rot * Math.PI / 180;

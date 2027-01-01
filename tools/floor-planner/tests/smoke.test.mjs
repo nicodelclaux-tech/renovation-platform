@@ -70,7 +70,7 @@ export async function everyExportDownloads() {
     const { statSync } = await import('node:fs');
     assert(statSync(path).size > 0, `${id} download is not empty`);
   };
-  for (const id of ['png', 'svg', 'csv', 'json', 'pdf']) await dl(id);
+  for (const id of ['png', 'svg', 'json', 'pdf']) await dl(id);
   await page.click('[data-mode="3d"]'); await page.waitForTimeout(1500);
   await dl('glb'); await dl('shot');
   assert.equal(errors.join('\n'), '', 'page errors');

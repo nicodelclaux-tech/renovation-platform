@@ -32,21 +32,21 @@ const FOOTNOTE = 'Redrawn from the letting agent\'s plan (not to scale)';
 
 /* ---------- standalone plan SVG (always light palette) ---------- */
 function floorSVG(f, o = {}) {
-  const F = PLAN[f], b = contentBox(F), pad = 40, foot = o.titleBlock === false ? 0 : 150, pre = o.idPrefix || '';
+  const F = PLAN[f], b = contentBox(F), pad = 40, foot = o.titleBlock === false ? 0 : 150;
   const x0 = b[0] - pad, y0 = b[1] - pad, w = b[2] + pad * 2, h = b[3] + pad * 2 + foot;
   const items = layout().items.filter(i => i.f === f).sort((a, b) => (isRug(b) - isRug(a)) || (a.h - b.h));
-  const P = PAL.light, px = t => pre ? t.replace(/url\(#/g, `url(#${pre}`) : t;
+  const P = PAL.light;
   let s = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="${x0} ${y0} ${w} ${h}" width="${Math.round(w * (o.scale || 1))}" height="${Math.round(h * (o.scale || 1))}" font-family="Manrope, Helvetica, Arial, sans-serif">`;
-  s += `<style>${planCss(P, pre)}</style><defs>${planDefs(pre)}</defs>`;
-  s += px(floorMarkup(F, { grid: false }));
-  s += `<g class="items">${px(items.map(it => itemMarkup(it)).join(''))}</g>`;
+  s += `<style>${planCss(P)}</style><defs>${planDefs()}</defs>`;
+  s += floorMarkup(F, { grid: false });
+  s += `<g class="items">${items.map(it => itemMarkup(it)).join('')}</g>`;
   // as on screen: room labels move off the note pins (drawn unscaled), and item labels, largest
   // piece first, show only where they clear the pins, the room labels and each other
   const notes = o.notes === false ? [] : layout().notes.filter(n => n.f === f);
   const rooms = roomLabels(F, 1.7, P.paper, notes.map(n => pinBox(n, 1)));
   const taken = rooms.taken, IL = '700 10px Manrope,system-ui,sans-serif';
   for (const it of items.filter(it => !isRug(it) && Math.min(it.w, it.d) >= 30).sort((a, b) => b.w * b.d - a.w * a.d)) {
-    const c = it.color || def(it.ref).color, light = luma(c) > 0.55, name = itemName(it), max = Math.max(it.w, it.d) / 6.5;
+    const c = def(it.ref).color, light = luma(c) > 0.55, name = itemName(it), max = Math.max(it.w, it.d) / 6.5;
     const t = name.length > max ? name.slice(0, max) + '…' : name, box = labelBox(t, IL, Number(it.x), Number(it.y) + 3, 1);
     if (taken.some(b => boxesHit(b, box))) continue;
     taken.push(box);
@@ -115,10 +115,10 @@ async function exportPDF() {
       if (e.it) {
         if (y + 58 > yMax) break;
         const it = e.it, iss = fitIssues(it);
-        g.fillStyle = it.color || def(it.ref).color; g.fillRect(x, y - 15, 16, 16); g.strokeStyle = '#101418'; g.lineWidth = 1; g.strokeRect(x, y - 15, 16, 16);
+        g.fillStyle = def(it.ref).color; g.fillRect(x, y - 15, 16, 16); g.strokeStyle = '#101418'; g.lineWidth = 1; g.strokeRect(x, y - 15, 16, 16);
         g.fillStyle = '#101418'; g.font = '700 19px Manrope, Helvetica, sans-serif'; g.fillText(fitText(g, itemName(it), colW - 30), x + 28, y);
         g.fillStyle = iss.length ? '#c8402f' : '#5d6670'; g.font = '500 16px Manrope, Helvetica, sans-serif';
-        g.fillText(fitText(g, `${it.w} × ${it.d} cm · ${STATUS.find(s => s[0] === it.status)?.[1] || ''}${it.price ? ' · £' + it.price : ''}${iss.length ? ' · ' + iss[0].t : ''}`, colW - 30), x + 28, y + 24);
+        g.fillText(fitText(g, `${it.w} × ${it.d} cm${iss.length ? ' · ' + iss[0].t : ''}`, colW - 30), x + 28, y + 24);
         entry.rows.push(itemName(it)); y += 58; q.shift();
       } else {
         if (!noteHead) { if (y + 20 + 36 + 24 > yMax) break; noteHead = true; y += 20; g.fillStyle = '#101418'; g.font = '800 26px Manrope, Helvetica, sans-serif'; g.fillText('Notes', x, y); y += 36; }
@@ -190,22 +190,7 @@ function makePDF(jpgs, pw, ph) {
   return new Blob(parts, { type: 'application/pdf' });
 }
 
-/* ---------- CSV / JSON ---------- */
-function exportCSV() {
-  // text cells starting with a formula trigger get a leading ' so spreadsheets show them as text; numbers stay numeric
-  const q = v => {
-    let t = String(v ?? '');
-    if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(t)) t = "'" + t;
-    return /[",\n\r]/.test(t) ? '"' + t.replace(/"/g, '""') + '"' : t;
-  };
-  const rows = [['Layout', 'Floor', 'Room', 'Piece', 'Source', 'Width cm', 'Depth cm', 'Height cm', 'Status', 'Price GBP', 'Link', 'Notes', 'Fit issues']];
-  for (const it of layout().items) {
-    const D = def(it.ref), room = roomAt(it.f, it.x, it.y);
-    rows.push([layout().name, PLAN[it.f].name, room ? room.n : '', itemName(it), it.measured ? 'Measured' : D.q || 'Library', it.w, it.d, it.h, STATUS.find(s => s[0] === it.status)?.[1] || '', it.price, it.link, it.notes, fitIssues(it).map(i => i.t).join('; ')]);
-  }
-  for (const d of DEFS.values()) if (d.own) { const left = d.qty - placedCount(d.id); for (let i = 0; i < left; i++) rows.push([layout().name, 'Not placed', '', d.name, d.q, d.w, d.d, d.h, 'Owned', '', '', d.hint || '', '']); }
-  saveFile(`${baseName()}.csv`, new Blob(['\ufeff' + rows.map(r => r.map(q).join(',')).join('\r\n')], { type: 'text/csv' }));
-}
+/* ---------- JSON ---------- */
 function exportJSON() { saveFile(`${slug(S.project.name)}-project-${today()}.json`, new Blob([JSON.stringify(S.project, null, 1)], { type: 'application/json' })); }
 
 /* ---------- 3D ---------- */
@@ -313,12 +298,6 @@ async function importFile(file) {
   } catch { toast('That file is not a planner project'); }
 }
 
-/* ---------- print (standalone file only) ---------- */
-function printSheetHtml() {
-  return PLAN.map((F, f) => `<section><h1>${esc(S.project.name)} · ${esc(F.name)} floor</h1><p>${esc(layout().name)} · ${today()}</p>${floorSVG(f, { titleBlock: false, idPrefix: `pr${f}-` }).replace(/<style>[\s\S]*?<\/style>/, m => m.replace(/(^|})\./g, '$1.printsheet .'))}</section>`).join('');
-}
-function printPlans() { $('printSheet').innerHTML = printSheetHtml(); window.print(); }
-
 function exportDialog() {
   const card = (id, t, s, tag) => `<button class="excard" type="button" data-ex="${id}">${tag ? `<em>${tag}</em>` : ''}<b>${t}</b><span>${s}</span></button>`;
   const fl = PLAN[S.view.floor].name.toLowerCase();
@@ -327,14 +306,12 @@ function exportDialog() {
       ${card('pdf', 'All floors as PDF', 'A3 pages with each plan, a furniture schedule and your notes.', 'Best for sharing')}
       ${card('png', `This floor as an image`, `High-resolution PNG of the ${fl} floor with a title block and scale bar.`)}
       ${card('svg', 'This floor as SVG', 'Vector drawing you can open in Figma, Illustrator or a browser.')}
-      ${IN_FRAME ? '' : card('print', 'Print', 'Every floor on its own page, from the browser print dialog.')}
     </div>
     <div class="exsec">3D</div><div class="exgrid">
       ${card('glb', '3D model (GLB)', 'Every floor with full-height walls, joinery and furniture, for Blender, SketchUp or AR viewers.')}
       ${card('shot', '3D snapshot', '1920 × 1080 PNG of what the 3D view shows, framed to fit.')}
     </div>
     <div class="exsec">Data</div><div class="exgrid">
-      ${card('csv', 'Furniture list (CSV)', 'Every piece with room, size, status, price and fit issues, for a spreadsheet.')}
       ${card('json', 'Project file', 'Everything: all layouts, notes, measurements and custom pieces.')}
       ${card('share', 'Share code', 'A short text code for this layout. No upload, no account.')}
     </div>
@@ -347,6 +324,6 @@ function exportDialog() {
     const b = e.target.closest('[data-ex]'); if (!b) return;
     const k = b.dataset.ex;
     if (!['share', 'paste', 'open', 'reset'].includes(k)) closeModal();
-    ({ pdf: exportPDF, png: exportPNG, svg: exportSVG, print: printPlans, glb: exportGLB, shot: export3dPNG, csv: exportCSV, json: exportJSON, share: shareDialog, paste: pasteDialog, open: () => { closeModal(); $('fileIn').click(); }, reset: () => { closeModal(); resetProject(); } })[k]();
+    ({ pdf: exportPDF, png: exportPNG, svg: exportSVG, glb: exportGLB, shot: export3dPNG, json: exportJSON, share: shareDialog, paste: pasteDialog, open: () => { closeModal(); $('fileIn').click(); }, reset: () => { closeModal(); resetProject(); } })[k]();
   };
 }

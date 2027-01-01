@@ -88,7 +88,7 @@ export async function xssPayloadsInIdsAndColoursNeverRun() {
   assert.equal(await page.evaluate(() => typeof window.__xss), 'undefined', 'no payload ran after reload');
   const proj = await page.evaluate(() => planner.state.project);
   const ok = /^[A-Za-z0-9_:.-]{1,64}$/;
-  assert(ok.test(proj.active) && proj.layouts.every(l => ok.test(l.id) && l.items.every(i => ok.test(i.id) && /^#[0-9a-fA-F]{6}$/.test(i.color)) && l.notes.every(n => ok.test(n.id) && n.kind === 'note') && l.measures.every(m => ok.test(m.id))), 'ids and colours are clean');
+  assert(ok.test(proj.active) && proj.layouts.every(l => ok.test(l.id) && l.items.every(i => ok.test(i.id) && (i.color === undefined || /^#[0-9a-fA-F]{6}$/.test(i.color))) && l.notes.every(n => ok.test(n.id) && n.kind === 'note') && l.measures.every(m => ok.test(m.id))), 'ids and colours are clean');
   assert.equal(proj.layouts.length, 2, 'both layouts kept');
   assert.equal(proj.layouts[0].notes.length, 1, 'note kept with a new id');
   assert.equal(errors.join('\n'), '', 'page errors');
@@ -105,10 +105,10 @@ export async function cleanSaveIsNotRewrittenOnBoot() {
 
 export async function appSavedProjectReloadsWithoutRepairs() {
   const { page, errors } = await open();
-  // a custom piece placed on the plan, plus a price typed as text, must survive a save/load cycle cleanly
+  // a custom piece placed on the plan, plus notes typed into the inspector, must survive a save/load cycle cleanly
   await page.keyboard.press('Control+k'); await page.keyboard.type('custom piece'); await page.keyboard.press('Enter');
   await page.fill('#cName', 'Chest'); await page.click('#cform [type="submit"]');
-  await page.fill('#fPrice', '120'); await page.locator('#fPrice').dispatchEvent('change');
+  await page.fill('#fNotes', 'Oak'); await page.locator('#fNotes').dispatchEvent('change');
   await page.waitForTimeout(500);
   const before = await page.evaluate(() => JSON.stringify(planner.state.project));
   await page.reload(); await page.waitForFunction(() => !!window.planner);

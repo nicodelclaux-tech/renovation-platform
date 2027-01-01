@@ -22,26 +22,24 @@ three.js included, is inside the file. Work is saved in the browser.
   Floors are 1 – 5 or PgUp / PgDn; press ? for every shortcut.
 - **3D.** *This floor*, or *Up to this floor* (every floor from the lower ground
   up to the one you are on, stacked like a dollhouse), with:
-  - colours that match the swatches and the plan;
+  - colours that match the plan and the library;
   - a camera that frames what is shown, whatever the pane's shape;
   - cutaway walls;
   - an "exploded" spread between floors;
-  - wall colour;
   - walk-through (WASD, drag to look);
   - drag pieces on the floor.
 - **Planning.**
-  - Layout versions: duplicate, compare, rename.
-  - Item status and price.
-  - A list and budget view.
+  - Layout versions: duplicate, rename, delete.
+  - A link and notes on each piece.
   - A command palette (⌘K / Ctrl K).
 - **Phones and tablets.** The header compacts below 1180 px; at 980 px and
   below the library and details become drawers, and the floors and views get
   their own row. Anything the header has no room for (renaming the project,
-  Split, the command palette and, on phones, layouts, the list and help) is in
+  Split, the command palette and, on phones, layouts and help) is in
   the **⋯ More** menu. Touch targets are at least 44 px.
-- **Export.** PNG, SVG, PDF (A3, with schedule and notes), CSV, JSON project,
-  3D snapshot (1920 × 1080), GLB model of every floor with full-height walls, print, and a share code that can be pasted into
-  another copy.
+- **Export.** PNG, SVG, PDF (A3, with schedule and notes), JSON project,
+  3D snapshot (1920 × 1080), GLB model of every floor with full-height walls, and a
+  share code that can be pasted into another copy.
 
 ## Building
 

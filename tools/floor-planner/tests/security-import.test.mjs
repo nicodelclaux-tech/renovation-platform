@@ -1,5 +1,5 @@
-// Escaping of untrusted data, the import dialog, custom-piece merging, CSV and download robustness.
-import { writeFileSync, mkdtempSync, readFileSync } from 'node:fs';
+// Escaping of untrusted data, the import dialog, custom-piece merging and download robustness.
+import { writeFileSync, mkdtempSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { open, assert } from './helpers.mjs';
@@ -45,7 +45,6 @@ export async function shareCodePayloadsStayInert() {
   await page.keyboard.press('2');
   await page.evaluate(() => { const l = planner.layout(); planner.state.sel.clear(); planner.state.sel.add(l.items[0].id); planner.renderAll(); });
   await toastsGone(page);
-  await page.dispatchEvent('#listBtn', 'click'); await page.waitForTimeout(200); await page.keyboard.press('Escape');
   await page.dispatchEvent('#layoutBtn', 'click'); await page.waitForTimeout(100);
   await expectInert(page);
   const text = await page.evaluate(() => document.body.innerText);
@@ -62,10 +61,9 @@ export async function fileImportPayloadsStayInert() {
   await page.keyboard.press('2');
   await page.evaluate(() => { const l = planner.layout(); planner.state.sel.clear(); planner.state.sel.add(l.items[0].id); planner.renderAll(); });
   await toastsGone(page);
-  await page.dispatchEvent('#listBtn', 'click'); await page.waitForTimeout(200); await page.keyboard.press('Escape');
   await expectInert(page);
   // ids and colours were repaired, so nothing unsafe is stored
-  const bad = await page.evaluate(() => planner.layout().items.filter(i => !/^[\w:.-]+$/.test(i.id) || !/^#[0-9a-f]{6}$/i.test(i.color || '')).length);
+  const bad = await page.evaluate(() => planner.layout().items.filter(i => !/^[\w:.-]+$/.test(i.id) || (i.color !== undefined && !/^#[0-9a-f]{6}$/i.test(i.color))).length);
   assert.equal(bad, 0, 'item ids and colours are safe after import');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
@@ -76,7 +74,7 @@ export async function escapingHoldsEvenIfValidationIsBypassed() {
   await page.keyboard.press('2');
   await page.evaluate(PAY => {
     const S = planner.state, l = planner.layout(), it = l.items.find(i => i.f === 1) || l.items[0];
-    it.id = 'x' + PAY; it.color = '#fff' + PAY; it.status = PAY; it.h = PAY; it.w = '80' + PAY; it.d = '85' + PAY; it.locked = false;
+    it.id = 'x' + PAY; it.h = PAY; it.w = '80' + PAY; it.d = '85' + PAY; it.locked = false;
     l.notes.push({ id: 'n' + PAY, f: 1, x: 100, y: 100, kind: PAY, text: PAY });
     l.measures.push({ id: 'm' + PAY, f: 1, x1: 1, y1: 1, x2: 50 + PAY, y2: 90 });
     S.project.layouts.push({ id: 'L' + PAY, name: PAY, items: [], notes: [], measures: [] });
@@ -84,7 +82,6 @@ export async function escapingHoldsEvenIfValidationIsBypassed() {
     planner.renderAll();
   }, PAY);
   await toastsGone(page);
-  await page.dispatchEvent('#listBtn', 'click'); await page.waitForTimeout(200); await page.keyboard.press('Escape');
   await page.dispatchEvent('#layoutBtn', 'click'); await page.waitForTimeout(100);
   await expectInert(page);
   const sinks = await page.evaluate(() => document.querySelectorAll('#lyItems [data-id], #lyNotes [data-note], #lyDims [data-measure]').length);
@@ -126,21 +123,6 @@ export async function addAsNewLayoutsKeepsBothCustomDefinitions() {
   assert.equal(local[0], 'c:clash', 'local id unchanged');
   assert(inc && inc[0] !== 'c:clash' && inc[0].startsWith('c:'), 'incoming got a new c: id');
   assert.equal(r.ref, inc[0], 'imported item points at the new definition');
-  assert.equal(errors.join('\n'), '', 'page errors');
-}
-
-export async function csvNeutralisesFormulasButKeepsNumbers() {
-  const { page, errors } = await open();
-  await page.evaluate(() => { const it = planner.layout().items[0]; it.name = '=SUM(1)'; it.notes = '@cmd'; it.link = '-1+1'; it.price = 120; });
-  await page.click('#exportBtn');
-  const [d] = await Promise.all([page.waitForEvent('download'), page.click('[data-ex="csv"]')]);
-  const csv = readFileSync(await d.path(), 'utf8');
-  assert(csv.includes("'=SUM(1)"), 'name prefixed with apostrophe');
-  assert(!/(^|,)=SUM/m.test(csv), 'no bare formula cell');
-  assert(csv.includes("'@cmd") && csv.includes("'-1+1"), 'notes and link prefixed');
-  const row = csv.split('\r\n').find(r => r.includes("'=SUM(1)"));
-  assert(/,120,/.test(row), 'price stays numeric: ' + row);
-  assert(/,\d+,\d+,\d+,/.test(row), 'size columns stay numeric: ' + row);
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 

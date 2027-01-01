@@ -1,5 +1,5 @@
 // Export layout: room labels above furniture, scale bar clear of the footnote, PDF schedule
-// continuation pages, unique pattern ids in print, footer wording.
+// continuation pages, footer wording.
 import { open, assert, STORE_KEY } from './helpers.mjs';
 
 const item = (id, extra = {}) => ({ id, ref: 'armchair', f: 1, x: 600, y: 600, w: 80, d: 85, h: 80, rot: 0, color: '#8a8f86', status: 'consider', price: '', link: '', notes: '', locked: false, ...extra });
@@ -63,24 +63,5 @@ export async function pdfScheduleContinues() {
   for (let i = 1; i <= 60; i++) assert(rows.includes('Piece number ' + i), 'piece ' + i + ' is on a page');
   assert.equal(rows.length, 60, 'no piece repeated');
   assert.equal(ground.flatMap(p => p.notes).sort().join(), '1,2,3,4', 'all notes present');
-  assert.equal(errors.join('\n'), '', 'page errors');
-}
-
-export async function printUsesUniqueDefs() {
-  const { page, errors } = await open({ storage: seed([item('a'), item('z', { ref: 'rug', f: 1 })]) });
-  const res = await page.evaluate(() => {
-    const host = document.createElement('div'); host.innerHTML = planner.printSheetHtml(); document.body.append(host);
-    const svgs = [...host.querySelectorAll('svg')], seen = new Set(), out = { svgs: svgs.length, dup: [], dangling: [], refs: 0 };
-    for (const svg of svgs) {
-      const ids = [...svg.querySelectorAll('[id]')].map(e => e.id);
-      for (const id of ids) { if (seen.has(id)) out.dup.push(id); seen.add(id); }
-      const html = svg.outerHTML;
-      for (const m of html.matchAll(/url\(#([^)]+)\)/g)) { out.refs++; if (!ids.includes(m[1])) out.dangling.push(m[1]); }
-    }
-    host.remove(); return out;
-  });
-  assert(res.svgs >= 5 && res.refs > 0, 'print has plans with pattern fills');
-  assert.equal(res.dup.join(), '', 'no duplicate ids across floors');
-  assert.equal(res.dangling.join(), '', 'every url(#…) resolves inside its own SVG');
   assert.equal(errors.join('\n'), '', 'page errors');
 }

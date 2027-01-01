@@ -215,11 +215,7 @@ export async function resourcesAreDisposed() {
   assert.equal(sel, '1,1', 'old selection box geometry and material disposed');
   // undo/redo path (afterHistory) disposes too
   await page.evaluate(() => { window.__disposed = 0; const seen = new Set(); planner.v3.scene.traverse(o => { for (const m of [].concat(o.material || [])) if (!seen.has(m)) { seen.add(m); m.addEventListener('dispose', () => window.__disposed++); } }); });
-  await page.dispatchEvent('#wallColor', 'pointerdown');
-  await page.evaluate(() => { const w = document.getElementById('wallColor'); w.value = '#aa2200'; w.dispatchEvent(new Event('input', { bubbles: true })); w.dispatchEvent(new Event('change', { bubbles: true })); });
-  await settle(page, 300);
-  const afterWall = await page.evaluate(() => window.__disposed);
-  assert(afterWall > 5, 'wall colour change disposes cached materials: ' + afterWall);
+  await page.fill('#projName', 'Renamed'); await page.press('#projName', 'Enter');
   await page.evaluate(() => { window.__disposed = 0; const seen = new Set(); planner.v3.scene.traverse(o => { for (const m of [].concat(o.material || [])) if (!seen.has(m)) { seen.add(m); m.addEventListener('dispose', () => window.__disposed++); } }); });
   await page.click('#undoBtn'); await settle(page, 300);
   assert(await page.evaluate(() => window.__disposed) > 5, 'undo disposes cached materials');

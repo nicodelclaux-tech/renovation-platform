@@ -30,7 +30,7 @@ const S = {
   project: null,
   view: {
     floor: 1, mode: '2d', tool: 'select', grid: true, snap: true, clearances: true, dims: true, labels: true,
-    underlay: false, underlayOpacity: 0.45, compare: null, panelLeft: true, panelRight: true,
+    underlay: false, underlayOpacity: 0.45, panelLeft: true, panelRight: true,
   },
   sel: new Set(), selNote: null, selMeasure: null, clipboard: null,
 };
@@ -46,8 +46,7 @@ function fromPx(f, x, y) {
 function newItem(ref, f, x, y, extra = {}) {
   const d = def(ref);
   return Object.assign({
-    id: uid('i'), ref, f, x, y, w: d.w, d: d.d, h: d.h, rot: 0, color: d.color,
-    status: d.own ? 'owned' : 'consider', price: '', link: '', notes: '', locked: false,
+    id: uid('i'), ref, f, x, y, w: d.w, d: d.d, h: d.h, rot: 0, link: '', notes: '', locked: false,
   }, extra);
 }
 
@@ -58,13 +57,8 @@ function defaultProject() {
   return {
     version: 2, name: '19 Stratford Road', custom: [], active: 'L1',
     layouts: [{ id: 'L1', name: 'Move-in proposal', items, notes, measures: [] }],
-    settings: defaultSettings(),
   };
 }
-function defaultSettings() {
-  return { walls: { lg: '#f1eee8', g: '#efebe4', f1: '#f2efea', f2: '#f2efea', f3: '#f2efea' }, floorFinish: 'oak' };
-}
-
 /* Point dining chairs and stools at the nearest table (one-off, for imported layouts). */
 function faceSeats(items) {
   const tables = items.filter(i => ['table', 'roundtable', 'desk'].includes(def(i.ref).shape) && !def(i.ref).extra.small);
@@ -103,6 +97,16 @@ const XY_MIN = -5000, XY_MAX = 10000, SIZE_MIN = 1, SIZE_MAX = 2000;
 const NAME_MAX = 200, TEXT_MAX = 2000;
 /* `base` + `suffix`, with the base shortened so the whole name stays within NAME_MAX. */
 const suffixName = (base, suffix) => String(base).slice(0, NAME_MAX - suffix.length) + suffix;
+/* Fields of removed features found in older saves (see keepOldItemFields and oldSettings). */
+const OLD_STATUSES = ['owned', 'buy', 'consider'];
+/* The wall colours and floor finish of an older save: the valid ones, or null when there are none. */
+function oldSettings(st) {
+  const out = {};
+  const walls = PLAN.map(F => [F.id, st?.walls?.[F.id]]).filter(([, c]) => typeof c === 'string' && COLOUR_RE.test(c));
+  if (walls.length) out.walls = Object.fromEntries(walls);
+  if (typeof st?.floorFinish === 'string' && st.floorFinish) out.floorFinish = st.floorFinish.slice(0, NAME_MAX);
+  return Object.keys(out).length ? out : null;
+}
 function normalise(raw) {
   if (!raw || typeof raw !== 'object' || !Array.isArray(raw.layouts)) return null;
   const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
@@ -126,10 +130,13 @@ function normalise(raw) {
   const floor = v => typeof v === 'number' && Number.isFinite(v) ? num(Math.round(v) === v ? v : flag(Math.round(v)), 0, PLAN.length - 1) : undefined;
   // any finite angle is meaningful, so bringing it into [0, 360) is not counted as a repair
   const rot = v => typeof v === 'number' && Number.isFinite(v) ? ((v % 360) + 360) % 360 : v === undefined ? 0 : flag(0);
-  const price = v => {
-    if (v === undefined || v === '') return '';
-    const n = typeof v === 'string' && v.trim() !== '' ? +v : v;
-    return typeof n === 'number' && Number.isFinite(n) && n >= 0 ? n : flag('');
+  // Item status, price and colour belonged to removed features. Nothing reads them, but valid values
+  // from an older save are carried along; anything else is left out without counting as damage.
+  const keepOldItemFields = (out, it) => {
+    if (OLD_STATUSES.includes(it.status)) out.status = it.status;
+    const p = typeof it.price === 'string' && it.price.trim() !== '' ? +it.price : it.price;
+    if (typeof p === 'number' && Number.isFinite(p) && p >= 0) out.price = p;
+    if (COLOUR_RE.test(it.color)) out.color = it.color;
   };
   // run one entry through its cleaner; count it once if it was dropped or anything in it was fixed
   const entries = (list, clean) => {
@@ -145,7 +152,7 @@ function normalise(raw) {
     return out;
   };
 
-  const statuses = STATUS.map(s => s[0]), kinds = NOTE_KINDS.map(k => k[0]), cats = CATEGORIES.map(c => c[0]);
+  const kinds = NOTE_KINDS.map(k => k[0]), cats = CATEGORIES.map(c => c[0]);
   const shapes = [...new Set([...CATALOGUE_ROWS.map(r => r[3]), ...INVENTORY_ROWS.map(r => r[2])])];
 
   // custom pieces first, so item refs can follow any re-issued id
@@ -181,10 +188,10 @@ function normalise(raw) {
       const out = {
         id: id(it.id, 'i', itemSeen), ref, f, x, y,
         w: num(it.w, SIZE_MIN, SIZE_MAX, D.w), d: num(it.d, SIZE_MIN, SIZE_MAX, D.d), h: num(it.h, SIZE_MIN, SIZE_MAX, D.h),
-        rot: rot(it.rot), color: colour(it.color, D.color), status: oneOf(it.status, statuses, 'consider'),
-        price: price(it.price), link: str(it.link, TEXT_MAX), notes: str(it.notes, TEXT_MAX), locked: it.locked === true, measured: it.measured === true,
+        rot: rot(it.rot), link: str(it.link, TEXT_MAX), notes: str(it.notes, TEXT_MAX), locked: it.locked === true, measured: it.measured === true,
       };
       if (it.name !== undefined && it.name !== '') out.name = str(it.name, NAME_MAX);
+      keepOldItemFields(out, it);
       return out;
     });
     const notes = entries(l.notes, n => {
@@ -202,19 +209,15 @@ function normalise(raw) {
   });
   if (!layouts.length) return null;
 
-  const defaults = defaultSettings();
-  dirty = false;
-  const st = isObj(raw.settings) ? raw.settings : raw.settings === undefined ? {} : flag({});
-  const wallsIn = isObj(st.walls) ? st.walls : st.walls === undefined ? {} : flag({});
-  const walls = Object.fromEntries(PLAN.map(F => [F.id, colour(wallsIn[F.id], defaults.walls[F.id])]));
-  const settings = { walls, floorFinish: str(st.floorFinish, NAME_MAX, defaults.floorFinish) || defaults.floorFinish };
-  if (dirty) repaired++;
   dirty = false;
   const name = str(raw.name, NAME_MAX, '19 Stratford Road');
   let active = layoutIds.get(raw.active) || raw.active;
   if (!layouts.some(l => l.id === active)) active = layouts[0].id;
   if (raw.version !== 2 || dirty) repaired++;
-  return { project: { version: 2, name, custom, active, layouts, settings }, repaired };
+  const project = { version: 2, name, custom, active, layouts };
+  const settings = oldSettings(raw.settings);
+  if (settings) project.settings = settings;
+  return { project, repaired };
 }
 
 /* Read the saved project. Damaged entries are repaired, never a reason to throw the project away;
@@ -299,8 +302,6 @@ function pruneSel() {
   for (const id of [...S.sel]) { const it = items.get(id); if (!it || it.f !== S.view.floor) S.sel.delete(id); }
   if (S.selNote && !layout().notes.some(n => n.id === S.selNote)) S.selNote = null;
   if (S.selMeasure && !layout().measures.some(n => n.id === S.selMeasure)) S.selMeasure = null;
-  const cmp = S.view.compare;
-  if (cmp && (cmp === S.project.active || !S.project.layouts.some(l => l.id === cmp))) S.view.compare = null;
 }
 
 /* ---------- geometry ---------- */

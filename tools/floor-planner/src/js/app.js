@@ -17,7 +17,6 @@ function boot() {
   bindUI();
   setupPlan();
   $('fileIn').onchange = e => { const f = e.target.files[0]; if (f) importFile(f); e.target.value = ''; };
-  $('wallColor').value = S.project.settings.walls[PLAN[S.view.floor].id] || '#efebe4';
   renderAll();
   if (loaded.changed) save();
   if (loaded.notice) toast(loaded.notice);
@@ -31,4 +30,4 @@ function boot() {
 }
 boot();
 // Small read-only handle for scripting and automated checks.
-window.planner = { get state() { return S; }, layout, floorItems, selectedItems, get cam() { return cam; }, fitIssues, renderAll, get v3() { return V3; }, get plan() { return PLAN; }, toast, floorSVG, exportPDF, printSheetHtml, get pdfPages() { return lastPdfPages; } };
+window.planner = { get state() { return S; }, layout, floorItems, selectedItems, get cam() { return cam; }, fitIssues, renderAll, get v3() { return V3; }, get plan() { return PLAN; }, toast, floorSVG, exportPDF, get pdfPages() { return lastPdfPages; } };

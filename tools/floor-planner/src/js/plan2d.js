@@ -23,25 +23,25 @@ function isDark() {
   const t = document.documentElement.dataset.theme;
   return t ? t === 'dark' : matchMedia('(prefers-color-scheme: dark)').matches;
 }
-function planCss(p, pre = '') {
-  return `.a-bed{fill:url(#${pre}pPlank)}.a-living{fill:url(#${pre}pPlank)}.a-kitchen{fill:url(#${pre}pTile)}.a-bath{fill:url(#${pre}pTile2)}.a-hall{fill:${p.hall}}.a-outdoor{fill:url(#${pre}pGrass)}
+function planCss(p) {
+  return `.a-bed{fill:url(#pPlank)}.a-living{fill:url(#pPlank)}.a-kitchen{fill:url(#pTile)}.a-bath{fill:url(#pTile2)}.a-hall{fill:${p.hall}}.a-outdoor{fill:url(#pGrass)}
 .pb{fill:${p.bed}}.pl{stroke:${p.plank}}.tb{fill:${p.kitchen}}.tb2{fill:${p.bath}}.tl{stroke:${p.tile}}.gb{fill:${p.outdoor}}.gl{fill:${p.grass}}
 .walls{fill:${p.wall}}.detail{fill:${p.detail}}.fix{fill:${p.fix};stroke:${p.fixLine};stroke-width:.8}
 :root{--rlhalo:${p.paper}}.rl{fill:${p.label};font:700 13px Manrope,system-ui,sans-serif;text-anchor:middle}.rs{fill:${p.sub};font:500 9.5px Manrope,system-ui,sans-serif;text-anchor:middle}
 .gm{stroke:${p.grid}}.gM{stroke:${p.gridMajor}}.paper{fill:${p.paper}}
 .il{font:700 9px Manrope,system-ui,sans-serif;text-anchor:middle;paint-order:stroke;stroke-linejoin:round}`;
 }
-function planDefs(pre = '') {
-  return `<pattern id="${pre}pPlank" width="120" height="14" patternUnits="userSpaceOnUse"><rect width="120" height="14" class="pb"/><path d="M0 13.5H120M38 0V14M98 0V14" class="pl" stroke-width=".7" fill="none"/></pattern>
-<pattern id="${pre}pTile" width="30" height="30" patternUnits="userSpaceOnUse"><rect width="30" height="30" class="tb"/><path d="M0 29.6H30M29.6 0V30" class="tl" stroke-width=".6" fill="none"/></pattern>
-<pattern id="${pre}pTile2" width="20" height="20" patternUnits="userSpaceOnUse"><rect width="20" height="20" class="tb2"/><path d="M0 19.6H20M19.6 0V20" class="tl" stroke-width=".5" fill="none"/></pattern>
-<pattern id="${pre}pGrass" width="18" height="18" patternUnits="userSpaceOnUse"><rect width="18" height="18" class="gb"/><circle cx="4" cy="5" r="1.1" class="gl"/><circle cx="13" cy="13" r="1.1" class="gl"/></pattern>
-<pattern id="${pre}pGrid" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M10 0V10H0" fill="none" class="gm" stroke-width=".5"/></pattern>
-<pattern id="${pre}pGridM" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#${pre}pGrid)"/><path d="M100 0V100H0" fill="none" class="gM" stroke-width="1"/></pattern>
-<pattern id="${pre}pGridL" width="100" height="100" patternUnits="userSpaceOnUse"><path d="M100 0V100H0" fill="none" class="gM" stroke-width="1.4"/></pattern>
-<pattern id="${pre}hatchZone" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="12" height="12" fill="#ffd84a" fill-opacity=".18"/><path d="M0 0V12" stroke="#c98a00" stroke-width="1.4" stroke-opacity=".5"/></pattern>
-<pattern id="${pre}hatchClear" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V10" stroke="#3c8dbc" stroke-width="1" stroke-opacity=".35"/></pattern>
-<pattern id="${pre}hatchBad" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="10" height="10" fill="#e5484d" fill-opacity=".08"/><path d="M0 0V10" stroke="#e5484d" stroke-width="1.2" stroke-opacity=".55"/></pattern>`;
+function planDefs() {
+  return `<pattern id="pPlank" width="120" height="14" patternUnits="userSpaceOnUse"><rect width="120" height="14" class="pb"/><path d="M0 13.5H120M38 0V14M98 0V14" class="pl" stroke-width=".7" fill="none"/></pattern>
+<pattern id="pTile" width="30" height="30" patternUnits="userSpaceOnUse"><rect width="30" height="30" class="tb"/><path d="M0 29.6H30M29.6 0V30" class="tl" stroke-width=".6" fill="none"/></pattern>
+<pattern id="pTile2" width="20" height="20" patternUnits="userSpaceOnUse"><rect width="20" height="20" class="tb2"/><path d="M0 19.6H20M19.6 0V20" class="tl" stroke-width=".5" fill="none"/></pattern>
+<pattern id="pGrass" width="18" height="18" patternUnits="userSpaceOnUse"><rect width="18" height="18" class="gb"/><circle cx="4" cy="5" r="1.1" class="gl"/><circle cx="13" cy="13" r="1.1" class="gl"/></pattern>
+<pattern id="pGrid" width="10" height="10" patternUnits="userSpaceOnUse"><path d="M10 0V10H0" fill="none" class="gm" stroke-width=".5"/></pattern>
+<pattern id="pGridM" width="100" height="100" patternUnits="userSpaceOnUse"><rect width="100" height="100" fill="url(#pGrid)"/><path d="M100 0V100H0" fill="none" class="gM" stroke-width="1"/></pattern>
+<pattern id="pGridL" width="100" height="100" patternUnits="userSpaceOnUse"><path d="M100 0V100H0" fill="none" class="gM" stroke-width="1.4"/></pattern>
+<pattern id="hatchZone" width="12" height="12" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="12" height="12" fill="#ffd84a" fill-opacity=".18"/><path d="M0 0V12" stroke="#c98a00" stroke-width="1.4" stroke-opacity=".5"/></pattern>
+<pattern id="hatchClear" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><path d="M0 0V10" stroke="#3c8dbc" stroke-width="1" stroke-opacity=".35"/></pattern>
+<pattern id="hatchBad" width="10" height="10" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="10" height="10" fill="#e5484d" fill-opacity=".08"/><path d="M0 0V10" stroke="#e5484d" stroke-width="1.2" stroke-opacity=".55"/></pattern>`;
 }
 
 /* Static floor drawing (areas, joinery, walls, labels) as markup. */
@@ -103,7 +103,7 @@ function roomLabels(F, k = 1, halo, pins = []) {
 
 function itemMarkup(it, o = {}) {
   const D = def(it.ref);
-  const body = iconMarkup(D.shape, it.w, it.d, it.color || D.color, D.extra);
+  const body = iconMarkup(D.shape, it.w, it.d, D.color, D.extra);
   return `<g class="item${esc(o.cls || '')}" data-id="${esc(it.id)}" transform="translate(${Number(round1(it.x))} ${Number(round1(it.y))}) rotate(${Number(round1(it.rot))})">` +
     `<rect class="hit" x="${-Number(it.w) / 2}" y="${-Number(it.d) / 2}" width="${Number(it.w)}" height="${Number(it.d)}" fill="transparent"/>${body}` +
     (o.cls && o.cls.includes('bad') ? `<rect class="badframe" x="${-Number(it.w) / 2 - 1}" y="${-Number(it.d) / 2 - 1}" width="${Number(it.w) + 2}" height="${Number(it.d) + 2}" fill="none" vector-effect="non-scaling-stroke"/>` : '') + '</g>';
@@ -220,10 +220,6 @@ function renderItems() {
   // rugs first, then by height so tall pieces sit on top
   const sorted = [...items].sort((a, b) => (isRug(b) - isRug(a)) || (a.h - b.h));
   $('lyItems').innerHTML = sorted.map(it => itemMarkup(it, { cls: (S.sel.has(it.id) ? ' sel' : '') + (bad.has(it.id) ? ' bad' : '') + (it.locked ? ' locked' : '') })).join('');
-  // ghost layout for comparison
-  const cmp = S.view.compare && S.project.layouts.find(l => l.id === S.view.compare);
-  $('lyGhost').innerHTML = cmp ? cmp.items.filter(i => i.f === S.view.floor).map(it =>
-    `<g transform="translate(${Number(it.x)} ${Number(it.y)}) rotate(${Number(it.rot)})"><rect x="${-it.w / 2}" y="${-it.d / 2}" width="${Number(it.w)}" height="${Number(it.d)}" class="ghost" vector-effect="non-scaling-stroke"/></g>`).join('') : '';
   updateWarnings(items);
 }
 
@@ -306,7 +302,7 @@ function renderDynamic() {
       const box = labelBox(t, IL, Number(it.x), Number(it.y) + 3 * k, k);
       if (!forced && taken.some(b => boxesHit(b, box))) continue;
       taken.push(box);
-      const c = it.color || def(it.ref).color, light = luma(c) > 0.55;
+      const c = def(it.ref).color, light = luma(c) > 0.55;
       lab += `<text class="il" data-for="${esc(it.id)}" x="${Number(it.x)}" y="${Number(it.y) + 3 * k}" style="font-size:${10.5 * k}px;fill:${light ? '#15181c' : '#fff'};stroke:${light ? 'rgba(255,255,255,.75)' : 'rgba(0,0,0,.55)'};stroke-width:${2.4 * k}px">${esc(t)}</text>`;
     }
   }

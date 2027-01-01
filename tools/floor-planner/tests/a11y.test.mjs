@@ -121,8 +121,8 @@ export async function layoutMenuKeyboard() {
   await page.keyboard.press('Enter');
   assert.equal(await page.isVisible('#layoutMenu'), true, 'menu open');
   assert.equal(await page.getAttribute('#layoutBtn', 'aria-expanded'), 'true', 'expanded');
-  const items = await page.evaluate(() => [...document.querySelectorAll('#layoutMenu [role=menuitem]')].map(b => b.dataset.layout || b.dataset.lact || 'c:' + b.dataset.compare));
-  const cur = () => page.evaluate(() => { const b = document.activeElement; return b.dataset.layout || b.dataset.lact || 'c:' + b.dataset.compare; });
+  const items = await page.evaluate(() => [...document.querySelectorAll('#layoutMenu [role=menuitem]')].map(b => b.dataset.layout || b.dataset.lact));
+  const cur = () => page.evaluate(() => { const b = document.activeElement; return b.dataset.layout || b.dataset.lact; });
   assert.equal(await cur(), items[0], 'focus on the first item');
   await page.keyboard.press('ArrowDown'); assert.equal(await cur(), items[1], 'ArrowDown');
   await page.keyboard.press('ArrowUp'); assert.equal(await cur(), items[0], 'ArrowUp');

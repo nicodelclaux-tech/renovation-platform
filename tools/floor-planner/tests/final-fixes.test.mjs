@@ -1,5 +1,5 @@
 // Final review fixes: input limits match the loader (I-1), exported room labels clear the note
-// pins (I-2), and the minor fixes (3D re-frame mid-drag, wall colour after Open/Reset, note edit
+// pins (I-2), and the minor fixes (3D re-frame mid-drag, note edit
 // kept before a library drop, redo of an empty note, theme-free GLB, menus behind dialogs,
 // snapshot restore when rendering fails).
 import { open, assert, STORE_KEY } from './helpers.mjs';
@@ -137,21 +137,6 @@ export async function noReframeMidDrag() {
   assert.equal(await camPos(), before, 'camera unchanged while dragging');
   await page.mouse.up(); await page.waitForTimeout(400);
   assert(await camPos() !== before, 'camera re-frames after the release');
-  assert.equal(errors.join('\n'), '', 'page errors');
-}
-
-// Minor 2. The wall-colour picker follows Open project (replace) and Reset.
-export async function wallColourAfterOpenAndReset() {
-  const { page, errors } = await open({ storage: seed(project()) });
-  await page.keyboard.press('2');
-  const other = project({ settings: { walls: { g: '#123456' }, floorFinish: 'oak' } });
-  await page.setInputFiles('#fileIn', { name: 'p.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(other)) });
-  await page.click('[data-choice="replace"]');
-  assert.equal(await page.inputValue('#wallColor'), '#123456', 'picker shows the opened project\'s colour');
-  await page.click('#exportBtn'); await page.click('[data-ex="reset"]'); await page.click('[data-m="1"]');
-  const def = await page.evaluate(() => planner.state.project.settings.walls.g);
-  assert(def !== '#123456', 'reset replaced the colour');
-  assert.equal(await page.inputValue('#wallColor'), def, 'picker shows the reset colour');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 

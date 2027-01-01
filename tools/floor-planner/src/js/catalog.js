@@ -148,7 +148,7 @@ const INVENTORY_ROWS = [
   ['my:zrug', 'Zara cotton-jute rug', 'rug', 300, 200, 1, '#c9ab78', 1, 'Order', '', 'rugs', { pattern: 'weave' }],
   ['my:red', 'H&M fringed rug', 'rug', 200, 140, 1, '#a8302d', 1, 'Order', 'Second order excluded: return registered, refund unconfirmed.', 'rugs', { pattern: 'fringe' }],
   ['my:runner', 'ARKET jute-wool runner', 'rug', 185, 70, 1, '#c5a977', 2, 'Order', 'Do not count the hallway photo as a third runner.', 'rugs', { pattern: 'stripes' }],
-  ['my:dhaka', 'Dhaka jute rug', 'rug', 160, 90, 1, '#cdb98f', 1, 'Placeholder', 'Price confirmed; variant and size missing.', 'rugs', { pattern: 'weave' }],
+  ['my:dhaka', 'Dhaka jute rug', 'rug', 160, 90, 1, '#cdb98f', 1, 'Placeholder', 'Variant and size missing.', 'rugs', { pattern: 'weave' }],
   ['my:floorlamp', 'Zara floor lamp', 'lamp', 30, 30, 160, '#2f3033', 4, 'Placeholder', 'Two metal LED and two adjustable lamps; verify bases.', 'lighting'],
   /* Added from the December photo set: sizes estimated from sockets, skirting and doors (±10–15%). */
   ['my:moonconsole', 'Walnut half-moon console', 'console', 140, 30, 80, '#5a3f2b', 1, 'Photo', 'Hallway console with half-moon cut-out base.', 'storage'],
@@ -168,7 +168,7 @@ const INVENTORY_ROWS = [
   ['my:ebike', 'E-bike', 'bike', 180, 60, 105, '#2b2d30', 1, 'Photo', 'Kept indoors; check hallway clearance.', 'outdoor'],
 ];
 
-/* [status class, full text, short text for the library cards] */
+/* [badge class, full text, short text for the library cards] */
 const SOURCE_INFO = {
   Order: ['verified', 'From order', 'From order'], Manufacturer: ['verified', 'Manufacturer spec', 'Maker spec'],
   Photo: ['estimate', 'Estimated from photo', 'Estimated'], Mixed: ['estimate', 'Partly confirmed', 'Partial'],
