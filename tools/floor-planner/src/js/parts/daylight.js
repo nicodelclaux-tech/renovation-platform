@@ -1,14 +1,14 @@
 // parts/daylight.js — Lane 6: daylight (LIGHTING_HOOKS); registers into the seam in view3d.js.
 /* Daylight while walking, on the walker's floor only (the overview and the export are unchanged):
- *  - a soft warm light patch on the floor inside every window (one additive canvas-gradient
+ *  - a soft warm light patch on the floor inside every window (one screen-blended canvas-gradient
  *    material, merged with the building: one draw call);
  *  - up to DAY_CFG.lights shadowless spot lights, moved to the windows nearest the walker when the
  *    walker has moved DAY_CFG.reaim m (the hook returns true only then, so idle stays idle);
  *  - a slight exposure lift and a warmer sun, put back on the rebuild after walking ends. */
 const DAY_CFG = {
   lights: 4, reaim: 0.5,
-  patch: { len: 2.4, margin: 0.2, spread: 0.7, lift: 0.004, opacity: 0.16, color: 0xfff0d8 },
-  spot: { color: 0xfff1de, intensity: 2.2, distance: 4, angle: 1.2, penumbra: 1, decay: 1, reach: 1.2 },
+  patch: { len: 2.4, margin: 0.2, spread: 0.7, lift: 0.004, opacity: 0.3, color: 0xfff0d8 },
+  spot: { color: 0xfff1de, intensity: 3.4, distance: 4, angle: 1.2, penumbra: 1, decay: 1, reach: 1.2 },
   exposure: 1.05, sun: 0xffecd6,
 };
 /* A window's sill top and head (m above the floor) when the windows lane's windowInfo is absent. */
@@ -59,7 +59,7 @@ function day_windows(fi) {
   return out;
 }
 
-/* The patch material: a warm gradient, brightest at the wall and soft at the sides, added on top of
+/* The patch material: a warm gradient, brightest at the wall and soft at the sides, screened over
  * the floor. Made once and kept in MATS (clearMats disposes it and its texture). */
 function day_patchMaterial() {
   const key = 'day-patch';
@@ -69,12 +69,15 @@ function day_patchMaterial() {
   const smooth = t => t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t);
   for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {
     const u = (i + 0.5) / N, v = (j + 0.5) / N;   // v: 0 at the window, 1 into the room
-    const a = smooth(Math.min(u, 1 - u) / 0.45) * Math.pow(1 - v, 2) * smooth(v / 0.15);
+    const a = smooth(Math.min(u, 1 - u) / 0.45) * Math.pow(1 - v, 2) * smooth(v / 0.05);
     const k = (j * N + i) * 4; img.data[k] = img.data[k + 1] = img.data[k + 2] = 255; img.data[k + 3] = Math.round(a * 255);
   }
   g.putImageData(img, 0, 0);
   const t = new THREE.CanvasTexture(c); t.flipY = false;   // canvas row 0 is uv v = 0, the window end
-  const m = new THREE.MeshBasicMaterial({ map: t, color: DAY_CFG.patch.color, transparent: true, opacity: DAY_CFG.patch.opacity, blending: THREE.AdditiveBlending,
+  const m = new THREE.MeshBasicMaterial({ map: t, color: DAY_CFG.patch.color, transparent: true, opacity: DAY_CFG.patch.opacity, premultipliedAlpha: true,
+    // screen blending (dst + src·(1 − dst)): it brightens a dark floor most and can never push a
+    // bright one past white, whatever the finish
+    blending: THREE.CustomBlending, blendEquation: THREE.AddEquation, blendSrc: THREE.OneMinusDstColorFactor, blendDst: THREE.OneFactor,
     depthWrite: false, toneMapped: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
   m.name = 'day_patch';
   MATS.set(key, m);

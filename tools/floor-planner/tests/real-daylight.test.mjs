@@ -181,3 +181,53 @@ export async function patchesOnEveryFloor() {
   }
   assert.equal(errors.join('\n'), '', 'page errors');
 }
+
+// 6. Daylight never blows a floor out to white, on any finish: on every floor, walk views facing its
+//    windows (after the spot lights re-aim to the walker) have ≤ 2% near-white floor (luma ≥ 250).
+//    The third-floor bathroom's near-white tiles by window [469, 11, 74, 22] are included explicitly.
+export async function noClippedFloorAnyFloor() {
+  const { page, errors } = await open();
+  await walking(page);
+  const n = await page.evaluate(() => planner.plan.length);
+  const EXTRA = { 4: [[506, 102, -1.0], [506, 180, -0.6], [470, 180, -0.6]] };
+  for (let f = 0; f < n; f++) {
+    await page.evaluate(f => { planner.state.view.floor = f; planner.renderAll(); planner.v3.dirtyBuild = true; planner.v3.needRender = true; }, f);
+    await rebuilt(page);
+    const r = await page.evaluate(([f, extra]) => {
+      const V = planner.v3, F = planner.plan[f], o = F.origin;
+      const inPoly = (x, y, p) => { let c = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > y) !== (p[j + 1] > y) && x < (p[j] - p[i]) * (y - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) c = !c; return c; };
+      const inArea = (x, y) => F.areas.some(a => inPoly(x, y, a.p));
+      const indoors = (x, y) => F.areas.some(a => a.k !== 'outdoor' && inPoly(x, y, a.p));
+      // views: 120 cm from each window (either way across it, or along it for a gap drawn on the
+      // wall's end), facing it; indoor spots first, else any floor area (a lightwell)
+      const views = [];
+      for (const [gx, gy, gw, gh, win] of F.gaps) {
+        if (!win) continue;
+        const cx = gx + gw / 2, cy = gy + gh / 2, spots = [[cx, cy + 120], [cx, cy - 120], [cx + 120, cy], [cx - 120, cy]];
+        const pick = spots.filter(([x, y]) => indoors(x, y)).length ? spots.filter(([x, y]) => indoors(x, y)) : spots.filter(([x, y]) => inArea(x, y));
+        for (const [x, y] of pick) views.push([x, y, -0.7, cx, cy]);
+      }
+      for (const [x, y, pitch] of extra) { const g = F.gaps.find(g => g[0] === 469 && g[1] === 11); views.push([x, y, pitch, g[0] + g[2] / 2, g[1] + g[3] / 2]); }
+      const ray = new THREE.Raycaster(), res = [];
+      for (const [x, y, pitch, wx, wy] of views) {
+        V.wp = { x, y }; V.yaw = Math.atan2(-(wx - x), -(wy - y)); V.pitch = pitch; V.eye = 1.6; V.placeWalker();
+        for (const h of V.lightingHooks) if (h.frame) h.frame(V);   // the lights re-aim to this spot
+        V.camera.updateMatrixWorld(); V.renderer.render(V.scene, V.camera);
+        const el = V.renderer.domElement, W = el.width, H = el.height, c = document.createElement('canvas'); c.width = W; c.height = H;
+        const g = c.getContext('2d'); g.drawImage(el, 0, 0); const px = g.getImageData(0, 0, W, H).data;
+        let m = 0, b = 0;
+        for (let sy = 6; sy < H; sy += 16) for (let sx = 6; sx < W; sx += 16) {
+          ray.setFromCamera({ x: sx / W * 2 - 1, y: 1 - sy / H * 2 }, V.camera);
+          const hit = ray.intersectObjects([V.building, V.furniture], true).find(h => !h.object.userData.contact && h.object.material.name !== 'day_patch');
+          if (!hit || Math.abs(hit.point.y) > 0.03) continue;
+          const k = (sy * W + sx) * 4; m++; if (0.2126 * px[k] + 0.7152 * px[k + 1] + 0.0722 * px[k + 2] >= 250) b++;
+        }
+        if (m >= 50) res.push({ x, y, pitch, floor: m, blown: b / m });
+      }
+      return res;
+    }, [f, EXTRA[f] || []]);
+    assert(r.length >= 1, `floor ${f}: at least one walk view facing a window`);
+    for (const v of r) assert(v.blown <= 0.02, `floor ${f}: ≤ 2% near-white floor facing a window: ${JSON.stringify(v)}`);
+  }
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
