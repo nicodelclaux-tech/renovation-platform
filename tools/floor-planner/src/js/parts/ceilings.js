@@ -75,8 +75,7 @@
     const F = PLAN[fi], indoor = ceil_indoors(fi).has, lintels = ceil_lintels(fi);
     const rings = [...wallRings(fi).flat(), ...lintels.map(([x, y, w, h]) => [x, y, x + w, y, x + w, y + h, x, y + h])];
     const solid = (x, y) => lintels.some(([gx, gy, w, h]) => x > gx && x < gx + w && y > gy && y < gy + h) || ceil_inWall(fi, x, y);
-    const runs = [];
-    for (const p of rings) {
+    const runs = [], ringEdges = rings.map(p => {
       const edges = [];
       for (let i = 0; i < p.length; i += 2) {
         const j = (i + 2) % p.length, x = p[i], y = p[i + 1], dx = p[j] - x, dy = p[j + 1] - y, L = Math.hypot(dx, dy);
@@ -98,6 +97,14 @@
         }
         edges.push(kept);
       }
+      return edges;
+    });
+    /* On a floor with bay walls, an end of a short run also links where it meets (within 1 cm) a run 10 cm
+     * or more long of another ring: at the bay's main corners the face's next edge is buried in the bay
+     * wall's ring. (Only there: elsewhere it would bring back stubs the plan's tracing leaves.) */
+    const longEnds = ringEdges.flatMap((edges, ri) => edges.flatMap(kept => kept.filter(r => !r.short).flatMap(r => [[ri, r, r.a], [ri, r, r.b]])));
+    ringEdges.forEach((edges, ri) => {
+      const meetsLong = q => F.bayWalls && longEnds.find(([rj, , v]) => rj !== ri && Math.hypot(v.p[0] - q.p[0], v.p[1] - q.p[1]) < 1);
       /* A run under 10 cm alone (the end of a thin lintel or mullion, a stray step of the tracing) would
        * only stud the crown, so it goes; one that links two kept runs (the end of a thin wall, a jog) stays,
        * or the crown would have a notch there. A ring whose runs are all short has no crown to link. */
@@ -107,13 +114,20 @@
         edges.forEach((kept, i) => {
           for (const r of kept) {
             if (!r.short || r.drop) continue;
-            const linked = r.starts && before(i).some(q => q.ends && !q.drop) && r.ends && after(i).some(q => q.starts && !q.drop);
+            r.joins = [[r.a, r.starts && before(i).some(q => q.ends && !q.drop) || meetsLong(r.a)], [r.b, r.ends && after(i).some(q => q.starts && !q.drop) || meetsLong(r.b)]];
+            const linked = r.joins.every(j => j[1]);
             if (!linked) { r.drop = true; changed = true; }
           }
         });
       }
       const alone = edges.every(kept => kept.every(r => r.short || r.drop));
       edges.forEach((kept, i) => { edges[i] = alone ? [] : kept.filter(r => !r.drop); });
+      // a short run kept for another ring's run meets it there, mitred
+      for (const r of edges.flat()) for (const [end, j] of r.joins || []) if (j && j.length) {
+        const [, q, v] = j, dot = r.n[0] * q.n[0] + r.n[1] * q.n[1];
+        end.p = v.p;
+        if (dot > -0.5 && !v.m) end.m = v.m = [(r.n[0] + q.n[0]) / (1 + dot), (r.n[1] + q.n[1]) / (1 + dot)];
+      }
       edges.forEach((kept, i) => {
         for (const r of kept) {
           if (!r.ends) continue;
@@ -123,7 +137,7 @@
         }
         runs.push(...kept);
       });
-    }
+    });
     return runs;
   };
 

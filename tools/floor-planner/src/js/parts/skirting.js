@@ -236,8 +236,16 @@
       board.push({ v: [at(to, 0, y0), front[1], front[2], at(to, 0, y1)], normal: d });
     } };
     boxes(found, 0, (F.skirting || 12) / 100);
-    // the rails only while walking, like the cornice (the overview looks down over cut walls)
-    if (ctx.walking) for (const [R, k] of [[F.pictureRail, 'living'], [F.dadoRail, 'hall']]) if (R) boxes(runs(ctx.fi, R, k), (R - RAIL[0] / 2) / 100, (R + RAIL[0] / 2) / 100, true);
+    // the rails only while walking, like the cornice (the overview looks down over cut walls); a picture
+    // rail's chain of runs under 5 cm long at its front (the end of a reveal) would only stud the wall, so it goes
+    const chains = list => {
+      const id = list.map((_, i) => i), root = i => id[i] === i ? i : id[i] = root(id[i]), len = {}, ends = e => [e.from.p, e.to.p];
+      list.forEach((e, i) => list.forEach((q, j) => { if (j < i && ends(q).some(v => ends(e).some(w => Math.hypot(v[0] - w[0], v[1] - w[1]) < 0.1))) id[root(i)] = root(j); }));
+      const front = (v, k) => v.p[k] + v.m[k] * v.d;
+      list.forEach((e, i) => { len[root(i)] = (len[root(i)] || 0) + Math.hypot(front(e.to, 0) - front(e.from, 0), front(e.to, 1) - front(e.from, 1)); });
+      return list.filter((_, i) => len[root(i)] >= 5);
+    };
+    if (ctx.walking) for (const [R, k] of [[F.pictureRail, 'living'], [F.dadoRail, 'hall']]) if (R) boxes(k === 'living' ? chains(runs(ctx.fi, R, k)) : runs(ctx.fi, R, k), (R - RAIL[0] / 2) / 100, (R + RAIL[0] / 2) / 100, true);
     // just above the floor finishes (1 mm), below rugs; cut to the openings, which it can reach into
     for (const { from, to, cuts } of found) {
       const q = [at(from, 0, 0.004, 0, 0), at(to, 0, 0.004, 1, 0), at(to, BAND, 0.004, 1, 1), at(from, BAND, 0.004, 0, 1)];

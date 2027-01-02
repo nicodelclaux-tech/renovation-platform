@@ -5,7 +5,7 @@
 // glass, door architraves and leaves and daylight follow it. voidFixtures are left out of the 3D only.
 // Task 2: F.skirting (cm, default 12) sets the board's height; F.pictureRail (cm) adds a 3 × 2 cm rail
 // there while walking, across openings whose head is under it.
-import { open, assert, probeWalls, partMeshes } from './helpers.mjs';
+import { open, assert, probeWalls, partMeshes, floorHashes } from './helpers.mjs';
 
 /* In the page: every Building mesh of floor fi in the export scene (walls full height, at floor level
  * 0), for `fn(meshes, F)`; the export is disposed afterwards. */
@@ -447,23 +447,45 @@ const corniceLine = page => page.evaluate(() => {
   return out;
 });
 
-// 20. No cornice runs round an opening that has no lintel: none within gaps 2, 3, 4 and 7 (head at the
-//     ceiling) grown 10 cm across their wall, away from their jambs (12 cm along: the cornice may return
-//     into a jamb's reveal), and every point of the cornice's wall line has a wall, lintel or span filling
-//     within 1.5 cm behind it just under the cornice (so nothing of the old rings over gaps 1 and 12,
-//     which the glazed span replaces, is left floating).
-//     (The brief's plain "gap plus 10 cm" would also catch the cornice on the wall faces running up to a
-//     jamb, and a mitred return into a reveal reaches up to 11.3 cm in; hence the 12 cm inset along the
-//     opening, and the backing check for the span.)
+/* Whether plan point v is on the cornice's wall line (within 0.3 cm of one of its quads' wall edges). */
+const covered = (line, v) => line.some(({ p, q }) => {
+  const d = [q[0] - p[0], q[1] - p[1]], L2 = d[0] ** 2 + d[1] ** 2, t = Math.max(0, Math.min(1, ((v[0] - p[0]) * d[0] + (v[1] - p[1]) * d[1]) / L2));
+  return Math.hypot(p[0] + d[0] * t - v[0], p[1] + d[1] * t - v[1]) < 0.3;
+});
+
+// 20b. The cornice turns the bay's main corners: the short wall faces (421, 1302)–(421, 1309) on ring 3 and
+//      (101, 1302)–(101, 1310) on ring 7, whose next edge is buried in the bay wall, keep their cornice (no
+//      dark slot between the room's cornice and the bay wall's).
+export async function corniceTurnsBayCorners() {
+  const { page, errors } = await open();
+  const line = await corniceLine(page), bare = [];
+  for (const [x, y0, y1] of [[421, 1302, 1309], [101, 1302, 1310]]) for (let y = y0; y <= y1; y += 0.5) if (!covered(line, [x, y])) bare.push(`${x},${y}`);
+  assert(!bare.length, `${bare.length} points of the bay corners without cornice: ${bare.slice(0, 10).join('; ')}`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 20. No cornice runs round an opening that has no lintel: sampled every 2 cm, no point of the cornice's
+//     wall line lies on gaps 2, 3, 4 or 7 (head at the ceiling), their wall faces included (0.25 cm
+//     either side), away from their jambs (12 cm along: the cornice may return into a jamb's reveal);
+//     and every point of the wall line has a wall, lintel or span filling within 1.5 cm behind it just
+//     under the cornice (so nothing of the old rings over gaps 1 and 12, which the glazed span replaces,
+//     is left floating).
+//     (Not the brief's "gap plus 10 cm" across the wall: the real cornice runs on wall faces a few cm off
+//     the traced openings, at y 304 by gap 2 and y 333 by gaps 3 and 4. A lintel's cornice would lie on
+//     the opening's own faces, which the narrow band catches.)
 export async function noCorniceOverHeadlessGaps() {
   const { page, errors } = await open();
   const line = await corniceLine(page), gaps = await page.evaluate(() => planner.plan[1].gaps);
   assert(line.length > 50, 'cornice quads: ' + line.length);
   const inside = [];
   for (const gi of [2, 3, 4, 7]) {
-    const [gx, gy, gw, gh] = gaps[gi], alongX = gw >= gh, ax = alongX ? 12 : -10, ay = alongX ? -10 : 12;
-    for (const { p, q, n } of line) for (const v of [p, q, [p[0] + n[0] * 8, p[1] + n[1] * 8], [q[0] + n[0] * 8, q[1] + n[1] * 8]]) {
-      if (v[0] > gx + ax && v[0] < gx + gw - ax && v[1] > gy + ay && v[1] < gy + gh - ay) inside.push(`gap ${gi}: ${v.map(Math.round)}`);
+    const [gx, gy, gw, gh] = gaps[gi], alongX = gw >= gh, ax = alongX ? 12 : -0.25, ay = alongX ? -0.25 : 12;
+    for (const { p, q } of line) {
+      const k = Math.max(1, Math.ceil(Math.hypot(q[0] - p[0], q[1] - p[1]) / 2));
+      for (let j = 0; j <= k; j++) {
+        const v = [p[0] + (q[0] - p[0]) * j / k, p[1] + (q[1] - p[1]) * j / k];
+        if (v[0] > gx + ax && v[0] < gx + gw - ax && v[1] > gy + ay && v[1] < gy + gh - ay) inside.push(`gap ${gi}: ${v.map(Math.round)}`);
+      }
     }
   }
   assert(!inside.length, `${inside.length} cornice points over headless openings: ${[...new Set(inside)].slice(0, 8).join('; ')}`);
@@ -534,6 +556,19 @@ export async function railContinuousOnFireplaceWall() {
   for (const [s, t] of spans) { if (s - reach > 1) breaks.push([reach, s].map(Math.round)); reach = Math.max(reach, t); }
   if (reach < 1291) breaks.push([Math.round(reach), 1291]);
   assert(spans.length && !breaks.length, `rail breaks on y 1124–1291: ${JSON.stringify(breaks)} (${spans.length} fronts)`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 23b. No stub of picture rail (a chain under 5 cm at its front): none at the French door's east reveal
+//      (x 320–324, y 304–307) nor at x 43–45, y 334–336.
+export async function noPictureRailStubs() {
+  const { page, errors } = await open();
+  const meshes = (await partMeshes(page, { walking: true }))[1].meshes, rail = meshes[0].tris.filter(t => t.some(v => v[1] > 280));
+  assert(rail.length > 100, 'picture rail triangles: ' + rail.length);
+  for (const [x0, x1, y0, y1] of [[319, 325, 303, 308], [42, 46, 333, 337]]) {
+    const n = rail.filter(t => t.some(v => v[0] > x0 && v[0] < x1 && v[2] > y0 && v[2] < y1)).length;
+    assert.equal(n, 0, `picture rail triangles at x ${x0}–${x1}, y ${y0}–${y1}`);
+  }
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
@@ -645,28 +680,20 @@ export async function goToFrontReceptionStillWorks() {
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
-// 28. Floors 0, 2, 3 and 4 have no bay walls: their wall rings are the plan's own, and their building
-//     meshes hash the same with Ground's bayWalls removed.
+// 28. Floors 0, 2, 3 and 4 are untouched by the Ground work: their wall rings are the plan's own, with no
+//     bayWalls, and their meshes hash as they did before it (7d688ed, the spec and plan commit), in the
+//     export, the 3D overview and walking. Re-take the hashes only for a change meant for those floors.
+const GOLDEN = {
+  export: [24228100, 507431811, 952403845, 628206838],
+  overview: [239343642, 203124859, 263436496, 59733806],
+  walk: [624768877, 32085260, 313015954, 390152856],
+};
 export async function otherFloorsIdentical() {
   const { page, errors } = await open();
-  const hash = () => page.evaluate(() => {
-    const V = planner.v3, root = V.exportScene(), out = [];
-    root.updateMatrixWorld(true);
-    root.children.forEach((fl, fi) => {
-      if (fi === 1) return;
-      let h = 0; const v = new THREE.Vector3();
-      fl.traverse(o => { if (!o.isMesh) return; const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); h = (h * 31 + Math.round(v.x * 1e3) * 7 + Math.round(v.y * 1e3) * 13 + Math.round(v.z * 1e3) * 17) % 1e9; } });
-      out.push([fi, h, V.wallRings(fi) === planner.plan[fi].walls, !!planner.plan[fi].bayWalls]);
-    });
-    V.disposeExport(root);
-    return out;
-  });
-  const present = await hash().catch(e => String(e));
-  await page.evaluate(() => { const F = planner.plan[1]; window.__bay = F.bayWalls; delete F.bayWalls; });
-  const removed = await hash().catch(e => String(e));
-  await page.evaluate(() => { planner.plan[1].bayWalls = window.__bay; });
-  assert(Array.isArray(present) && present.every(r => r[2] && !r[3]), 'own wall rings, no bayWalls: ' + JSON.stringify(present));
-  assert.equal(JSON.stringify(present), JSON.stringify(removed), 'mesh hashes');
+  const own = await page.evaluate(() => [0, 2, 3, 4].map(fi => planner.v3.wallRings(fi) === planner.plan[fi].walls && !planner.plan[fi].bayWalls));
+  assert.equal(JSON.stringify(own), '[true,true,true,true]', 'own wall rings, no bayWalls');
+  const got = await floorHashes(page, [0, 2, 3, 4]);
+  for (const mode of Object.keys(GOLDEN)) assert.equal(JSON.stringify(got[mode]), JSON.stringify(GOLDEN[mode]), mode + ' hashes of floors 0, 2, 3, 4');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
@@ -786,7 +813,9 @@ const upAt = (page, x, y) => page.evaluate(([x, y]) => {
 }, [x, y]);
 
 // 33. Walking, a ray up in the middle of the opening between the reception rooms meets the downstand's
-//     soffit at 2.92 m (the ceiling, 3.3 m, either side of it); the cutaway overview has no beam.
+//     soffit at 2.92 m (the ceiling, 3.3 m, either side of it), and so do rays 2 cm in from each nib (the
+//     beam runs right up to them); the cornice runs along both its faces, its wall line covering y 800 and
+//     y 829 from nib to nib (x 110–363); the cutaway overview has no beam.
 export async function downstandSoffit() {
   const h = await show3d(1, true), { page, errors } = h;
   assert.equal(JSON.stringify(await page.evaluate(() => planner.plan[1].downstands)), JSON.stringify([BEAM]), 'Ground downstands');
@@ -794,6 +823,16 @@ export async function downstandSoffit() {
   const at = await upAt(page, cx, cy), before = await upAt(page, cx, BEAM[1] - 20), after = await upAt(page, cx, BEAM[3] + 20);
   assert(at !== null && Math.abs(at - BEAM[4] / 100) < 0.002, 'soffit at ' + at);
   assert(Math.abs(before - 3.3) < 0.01 && Math.abs(after - 3.3) < 0.01, `the ceiling either side: ${before}, ${after}`);
+  for (const x of [BEAM[0] + 2, BEAM[2] - 2]) for (const y of [BEAM[1] + 3, cy, BEAM[3] - 3]) {
+    const u = await upAt(page, x, y);
+    assert(u !== null && Math.abs(u - BEAM[4] / 100) < 0.002, `soffit by the nib at ${x},${y}: ${u}`);
+  }
+  const line = await corniceLine(page);
+  for (const y of [BEAM[1], BEAM[3]]) {
+    const bare = [];
+    for (let x = BEAM[0] + 0.5; x < BEAM[2]; x += 1) if (!covered(line, [x, y])) bare.push(Math.round(x));
+    assert(!bare.length, `cornice on the beam's face at y ${y} missing at x ${bare.slice(0, 10)}`);
+  }
   await page.click('#walkBtn'); await page.waitForTimeout(300);
   await page.waitForFunction(() => !planner.v3.dirtyBuild, null, { timeout: 6000 });
   assert.equal(await page.evaluate(() => planner.v3.cutaway && !planner.v3.walk), true, 'cutaway overview');

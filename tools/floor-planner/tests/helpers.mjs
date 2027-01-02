@@ -136,3 +136,38 @@ export const partMeshes = (page, flags = {}) => page.evaluate(flags => planner.p
   trim.dispose();
   return { gaps: F.gaps, meshes: out };
 }), flags);
+
+/** A hash of floor fi's meshes: in the export scene (mode 'export') or the 3D view's building as it is
+ *  now ('view'). It folds in each mesh's name, material names, vertex and index counts and its vertices'
+ *  world positions to the millimetre. */
+export const meshHash = (page, mode, fi) => page.evaluate(([mode, fi]) => {
+  const V = planner.v3, ex = mode === 'export' && V.exportScene(), root = ex ? ex.children[fi] : V.building, v = new THREE.Vector3();
+  let h = 0; const mix = n => { h = (h * 31 + n) % 1e9; };
+  root.updateMatrixWorld(true);
+  root.traverse(o => {
+    if (!o.isMesh) return;
+    const p = o.geometry.attributes.position;
+    for (const c of o.name + ':' + [].concat(o.material).map(m => m.name).join('|')) mix(c.charCodeAt(0));
+    mix(p.count); mix(o.geometry.index ? o.geometry.index.count : 0);
+    for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); mix(Math.round(v.x * 1e3) * 7 + Math.round(v.y * 1e3) * 13 + Math.round(v.z * 1e3) * 17); }
+  });
+  if (ex) V.disposeExport(ex);
+  return h;
+}, [mode, fi]);
+
+/** meshHash of each floor in `floors` for the export, the 3D overview and walking:
+ *  { export: [..], overview: [..], walk: [..] } in the order of `floors`. Leaves the page walking. */
+export async function floorHashes(page, floors) {
+  const out = { export: [], overview: [], walk: [] };
+  for (const f of floors) out.export.push(await meshHash(page, 'export', f));
+  await page.click('[data-mode="3d"]'); await page.waitForTimeout(900);
+  for (const mode of ['overview', 'walk']) {
+    if (mode === 'walk') { await page.click('#walkBtn'); await page.waitForTimeout(500); }
+    for (const f of floors) {
+      await page.evaluate(f => { planner.state.view.floor = f; planner.v3.dirtyBuild = true; planner.v3.needRender = true; }, f);
+      await page.waitForFunction(() => !planner.v3.dirtyBuild, null, { timeout: 6000 });
+      out[mode].push(await meshHash(page, 'view', f));
+    }
+  }
+  return out;
+}
