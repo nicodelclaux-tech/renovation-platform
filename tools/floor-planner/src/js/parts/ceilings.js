@@ -58,11 +58,13 @@
 
   /* The wall over the openings of floor fi at the ceiling, plan cm [x, y, w, h]: the lintels floorGroup
    * builds (not over an opening whose head is within 5 cm of the ceiling, nor over a gap a glazed span
-   * replaces), a breast recess as the fireplace fills it, and a glazed span's filling over its head. */
+   * replaces), a breast recess as the fireplace fills it, a glazed span's filling over its head, and the
+   * downstands (so the cornice runs along both their faces). */
   const ceil_lintels = fi => {
     const F = PLAN[fi], top = F.ceil / 100;
     return F.gaps.map((g, i) => gapReplaced(fi, i) || gapHeight(fi, i).head >= top - 0.05 ? null : fireplaceRecess(fi, i) || g).filter(Boolean)
-      .concat((F.glazedSpans || []).filter(s => top > Math.min(s.head / 100, top - 0.02) + 0.005).map(s => { const [a, b] = s.fill || [s.x0, s.x1]; return [a, s.y - s.depth / 2, b - a, s.depth]; }));
+      .concat((F.glazedSpans || []).filter(s => top > Math.min(s.head / 100, top - 0.02) + 0.005).map(s => { const [a, b] = s.fill || [s.x0, s.x1]; return [a, s.y - s.depth / 2, b - a, s.depth]; }),
+        (F.downstands || []).map(([x, y, u, v]) => [x, y, u - x, v - y]));
   };
 
   /* The wall-face runs of floor F that the cornice follows, plan cm: [{ a, b, n }], n the unit normal into

@@ -2,18 +2,19 @@
 {
   /* Skirting is F.skirting cm tall (12 by default) and 1.5 cm proud of the wall; the edge band is a soft
    * shadow on the floor from the wall face out to 12 cm, so 10.5 cm of it shows in front of the board.
-   * A picture rail (F.pictureRail, cm) is 3 cm tall and 2 cm proud. */
+   * A picture rail (F.pictureRail, cm) and a dado rail (F.dadoRail) are 3 cm tall and 2 cm proud. */
   const DEPTH = 1.5, BAND = 12, RAIL = [3, 2];
 
   /* The runs of skirting per floor (the plan never changes): along the wall faces and window sills that
    * border an indoor room, broken at the door openings (every gap that is not a window, and a glazed
-   * span's width). With `rail` (cm), the picture rail's: broken only where an opening's head reaches
-   * the rail (and across a span's wall filling), running across the faces of lower openings instead.
+   * span's width). With `rail` (cm), a rail's on the walls of `kind` rooms: broken only where an
+   * opening's head reaches the rail (and across a span's wall filling), running across the faces of lower
+   * openings instead.
    * { from, to: { p: plan cm on the face, m: offset per cm out from it (mitred), d: board depth, cm },
    *   n: unit normal out, cuts: the gaps the edge band is cut to }. */
   const CACHE = new Map();
-  const runs = (fi, rail) => {
-    const key = fi + ':' + rail;
+  const runs = (fi, rail, kind) => {
+    const key = fi + ':' + rail + kind;
     if (CACHE.has(key)) return CACHE.get(key);
     const F = PLAN[fi], out = [], dep = rail ? RAIL[1] : DEPTH;
     // [x, y, w, h, win, head cm]: the gaps no glazed span replaces, and the spans as doors
@@ -27,7 +28,8 @@
       let x = 0, y = 0; for (let i = 0; i < p.length; i += 2) { x += p[i]; y += p[i + 1]; }
       return !F.areas.some(a => pointInPoly(x * 2 / p.length, y * 2 / p.length, a.p));
     }).map(p => ({ p, k: 'fixture' })));
-    // the rail borders living rooms only, and runs on behind the joinery cut out of them
+    // a rail borders rooms of its kind only (living: the picture rail, hall: the dado), and runs on
+    // behind the joinery cut out of them
     // (on a floor with a measured skirting, a window's reveal is not: the sill box and frame are there,
     // and where they are traced short of it, a board would stand alone in the slot)
     const reveals = F.skirting != null && !rail ? gaps.filter(g => g[4]) : [];
@@ -37,7 +39,7 @@
         const px = x + n[0] * u, py = y + n[1] * u;
         if (inWall(px, py)) return false;
         const a = (rail ? F.areas : rooms).find(a => pointInPoly(px, py, a.p));
-        if (a) return rail ? a.k === 'living' : a.k !== 'outdoor';
+        if (a) return rail ? a.k === kind : a.k !== 'outdoor';
       }
       return false;
     };
@@ -219,7 +221,7 @@
   };
 
   BUILDING_PARTS.push({ name: 'skirting', build(ctx) {
-    const F = ctx.F, o = F.origin, found = runs(ctx.fi), R = F.pictureRail;
+    const F = ctx.F, o = F.origin, found = runs(ctx.fi);
     if (!found.length) return [];
     const at = (e, u, y, s, t) => [(o[0] + e.p[0] + e.m[0] * u) / 100, y, (o[1] + e.p[1] + e.m[1] * u) / 100, s, t];
     const board = [], band = [];
@@ -234,8 +236,8 @@
       board.push({ v: [at(to, 0, y0), front[1], front[2], at(to, 0, y1)], normal: d });
     } };
     boxes(found, 0, (F.skirting || 12) / 100);
-    // the picture rail only while walking, like the cornice (the overview looks down over cut walls)
-    if (R && ctx.walking) boxes(runs(ctx.fi, R), (R - RAIL[0] / 2) / 100, (R + RAIL[0] / 2) / 100, true);
+    // the rails only while walking, like the cornice (the overview looks down over cut walls)
+    if (ctx.walking) for (const [R, k] of [[F.pictureRail, 'living'], [F.dadoRail, 'hall']]) if (R) boxes(runs(ctx.fi, R, k), (R - RAIL[0] / 2) / 100, (R + RAIL[0] / 2) / 100, true);
     // just above the floor finishes (1 mm), below rugs; cut to the openings, which it can reach into
     for (const { from, to, cuts } of found) {
       const q = [at(from, 0, 0.004, 0, 0), at(to, 0, 0.004, 1, 0), at(to, BAND, 0.004, 1, 1), at(from, BAND, 0.004, 0, 1)];

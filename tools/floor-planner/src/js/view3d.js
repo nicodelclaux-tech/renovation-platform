@@ -237,10 +237,15 @@ function openings(fi) {
  *                 the head to the ceiling (and from the floor where the fill runs past the frame). The gaps
  *                 it replaces draw nothing in 3D. 3D only: walking and the plan read F.gaps, so the walker
  *                 passes through the span as before.
- *   skirting      cm: the skirting board's height (default 12).
+ *   skirting      cm: the skirting board's height (default 12). Its presence also changes some cuts: a
+ *                 window's reveal has no board, and a face square to an opening that runs on past it is
+ *                 cut at the gap itself (parts/skirting.js).
  *   pictureRail   cm: a 3 × 2 cm rail centred this high on the walls of the floor's living rooms (areas
  *                 of kind 'living'), while walking, broken where an opening's head reaches it
  *                 (parts/skirting.js).
+ *   dadoRail      cm: the same rail this high on the walls of 'hall' areas, while walking, broken at doors.
+ *   downstands    [[x1, y1, x2, y2, soffit cm]] (plan cm): a beam over that rectangle from its soffit to the
+ *                 ceiling, not in the cutaway (above its cut); the cornice runs along its faces. 3D only.
  *   fireplaces    [{ fixture, w, h, insert: [w, h], hearth: [w, d] }] (cm): that fixture is drawn as a
  *                 stone surround w wide (shelf top at h), insert and hearth (parts/fireplace.js); 3D only.
  *                 A gap in the breast (its centre in the fixture) is its recess: no lintel, filled flush
@@ -425,6 +430,11 @@ function floorGroup(fi, cutaway, light, exporting = false) {
     // the fill past the frame's ends (the reveal between frame and wall) is wall from the floor up
     const hw = o.width / 2, below = cutaway ? wallH : o.head;
     for (const [a0, a1] of [[u0, -hw], [hw, u1]]) if (a1 - a0 > 0.005) { const j = new THREE.Mesh(new THREE.BoxGeometry(a1 - a0, below, D), wallMats[1]); j.position.set(o.x + (a0 + a1) / 2, below / 2, o.z); j.castShadow = true; grp.add(j); }
+  }
+  // downstands: a beam from its soffit to the ceiling
+  if (!cutaway) for (const [x, y, u, v, s] of F.downstands || []) {
+    const top = F.ceil / 100, [cx, cz] = toWorldXZ(fi, (x + u) / 2, (y + v) / 2), d = new THREE.Mesh(new THREE.BoxGeometry((u - x) / 100, top - s / 100, (v - y) / 100), wallMats[1]);
+    d.position.set(cx, (top + s / 100) / 2, cz); d.castShadow = true; grp.add(d);
   }
   // building parts: meshes merge with the rest, anything else (lights) is kept as it is
   const ctx = { fi, F, cutaway: !!cutaway, walking: V3.walk && !exporting, export: !!exporting, light: !!light, wallH, wallMats, mat, toWorldXZ };

@@ -715,3 +715,111 @@ export async function bayJambTopIsInk() {
   assert(r.length === 2 && r.every(h => h && Math.abs(h.y - 1.1) < 0.002 && h.color !== 'efebe4'), 'jamb tops: ' + JSON.stringify(r));
   assert.equal(errors.join('\n'), '', 'page errors');
 }
+
+// Ground floor finishing, Task 3: a dado rail in the hall (F.dadoRail, cm: the picture rail's 3 × 2 cm
+// shape and material, on walls bordering 'hall' areas, while walking) and the reception downstand
+// (F.downstands, [[x1, y1, x2, y2, soffit cm]]: a beam from the soffit to the ceiling, not in the cutaway).
+// The scan: the hall's rail is centred at 1.14 m; the beam between the rooms' nibs has its soffit at 2.92 m.
+const DADO = 114, BEAM = [110, 800, 363, 829, 292];
+
+/* The Ground dado's fronts, walking: [[x, y], [x, y]] plan cm at their foot, as railFronts. */
+const dadoFronts = async (page, flags = { walking: true }) => (await partMeshes(page, flags))[1].meshes[0].tris.flatMap(t => {
+  const foot = t.filter(v => Math.abs(v[1] - (DADO - 1.5)) < 0.01), head = t.filter(v => Math.abs(v[1] - (DADO + 1.5)) < 0.01);
+  return foot.length === 2 && head.length === 1 && Math.hypot(foot[0][0] - foot[1][0], foot[0][2] - foot[1][2]) > 6 ? [foot.map(v => [v[0], v[2]])] : [];
+});
+
+// 31. Walking, the dado's fronts are on the hall's walls (both sides, north and south of the hall
+//     opening, gap 7) and on no other room's; the overview, the export and other floors have none.
+export async function dadoInHallOnly() {
+  const { page, errors } = await show3d(1, false);
+  assert.equal(await page.evaluate(() => planner.plan[1].dadoRail), DADO, 'Ground dadoRail');
+  const fronts = await dadoFronts(page);
+  const kinds = await page.evaluate(fronts => {
+    const F = planner.plan[1], inPoly = (x, y, p) => { let c = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > y) !== (p[j + 1] > y) && x < (p[j] - p[i]) * (y - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) c = !c; return c; };
+    return fronts.map(([a, b]) => {
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = [-(b[1] - a[1]) / L, (b[0] - a[0]) / L], m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], out = [];
+      for (const s of [1, -1]) for (const u of [5, 15]) { const ar = F.areas.find(ar => inPoly(m[0] + s * n[0] * u, m[1] + s * n[1] * u, ar.p)); if (ar) out.push(ar.k); }
+      return [...new Set(out)].join('+') || 'none';
+    });
+  }, fronts);
+  // (a return under 10 cm round a wall's end may front the seam between the traced areas)
+  const short = f => Math.hypot(f[1][0] - f[0][0], f[1][1] - f[0][1]) < 10;
+  const bad = kinds.map((k, i) => [k, fronts[i].map(p => p.map(Math.round))]).filter(([k, f]) => k !== 'hall' && !(k === 'none' && short(f)));
+  assert(fronts.length >= 4 && !bad.length, `${fronts.length} dado runs; not fronting the hall: ${JSON.stringify(bad.slice(0, 10))}`);
+  // along the hall's long walls, either side of the hall opening (over 1.5 m of each: x 426 and 598 north
+  // of it, 485 and 603 south)
+  const on = (x, lo, hi) => fronts.some(f => f.every(p => Math.abs(p[0] - x) < 1 && p[1] >= lo && p[1] <= hi) && Math.abs(f[1][1] - f[0][1]) > 150);
+  for (const [x, lo, hi] of [[426, 470, 914], [598, 470, 914], [485, 952, 1300], [603, 952, 1300]]) assert(on(x, lo, hi), `a dado run at x ${x}, y ${lo}–${hi}`);
+  for (const flags of [{}, { export: true }]) assert.equal((await dadoFronts(page, flags)).length, 0, 'no dado with ' + JSON.stringify(flags));
+  const floors = await partMeshes(page, { walking: true });
+  for (const [fi, { meshes }] of floors.entries()) if (fi !== 1) assert(!meshes.some(m => m.tris.some(t => t.some(v => Math.abs(v[1] - (DADO - 1.5)) < 0.01))), `floor ${fi} has a dado`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 32. The dado breaks at every doorway: no point of its front (every 2 cm along a run) is inside a
+//     door gap's rectangle (grown 3 cm square to the run, shrunk 0.5 cm along it), so it never crosses
+//     the hall opening (gap 7) or the bathroom door (gap 5).
+export async function dadoBreaksAtDoors() {
+  const { page, errors } = await show3d(1, false);
+  const fronts = await dadoFronts(page), gaps = await page.evaluate(() => planner.plan[1].gaps);
+  const bad = [];
+  for (const [a, b] of fronts) {
+    const L = Math.hypot(b[0] - a[0], b[1] - a[1]), alongX = Math.abs(b[0] - a[0]) >= Math.abs(b[1] - a[1]);
+    for (let t = 0; t <= L; t += 2) {
+      const x = a[0] + (b[0] - a[0]) * t / L, y = a[1] + (b[1] - a[1]) * t / L;
+      gaps.forEach(([gx, gy, gw, gh, win], i) => {
+        if (win) return;
+        const [ex, ey] = alongX ? [-0.5, 3] : [3, -0.5];
+        if (x > gx - ex && x < gx + gw + ex && y > gy - ey && y < gy + gh + ey) bad.push(`gap ${i} at ${Math.round(x)},${Math.round(y)}`);
+      });
+    }
+  }
+  assert(fronts.length && !bad.length, `${bad.length} dado points in doorways: ${[...new Set(bad)].slice(0, 10).join('; ')}`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+/* The first Ground building hit of a ray up from 1.5 m at plan (x, y) in the 3D view: height (m) or null. */
+const upAt = (page, x, y) => page.evaluate(([x, y]) => {
+  const V = planner.v3, o = planner.plan[1].origin; V.building.updateMatrixWorld(true);
+  const h = new THREE.Raycaster(new THREE.Vector3((o[0] + x) / 100, V.floorElev(1) + 1.5, (o[1] + y) / 100), new THREE.Vector3(0, 1, 0), 0, 5).intersectObject(V.building, true)[0];
+  return h ? +(h.point.y - V.floorElev(1)).toFixed(4) : null;
+}, [x, y]);
+
+// 33. Walking, a ray up in the middle of the opening between the reception rooms meets the downstand's
+//     soffit at 2.92 m (the ceiling, 3.3 m, either side of it); the cutaway overview has no beam.
+export async function downstandSoffit() {
+  const h = await show3d(1, true), { page, errors } = h;
+  assert.equal(JSON.stringify(await page.evaluate(() => planner.plan[1].downstands)), JSON.stringify([BEAM]), 'Ground downstands');
+  const cx = (BEAM[0] + BEAM[2]) / 2, cy = (BEAM[1] + BEAM[3]) / 2;
+  const at = await upAt(page, cx, cy), before = await upAt(page, cx, BEAM[1] - 20), after = await upAt(page, cx, BEAM[3] + 20);
+  assert(at !== null && Math.abs(at - BEAM[4] / 100) < 0.002, 'soffit at ' + at);
+  assert(Math.abs(before - 3.3) < 0.01 && Math.abs(after - 3.3) < 0.01, `the ceiling either side: ${before}, ${after}`);
+  await page.click('#walkBtn'); await page.waitForTimeout(300);
+  await page.waitForFunction(() => !planner.v3.dirtyBuild, null, { timeout: 6000 });
+  assert.equal(await page.evaluate(() => planner.v3.cutaway && !planner.v3.walk), true, 'cutaway overview');
+  assert.equal(await upAt(page, cx, cy), null, 'no beam in the cutaway');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 34. The dado and the downstand change nothing about walking: the walk grid and every Go-to-room glide
+//     are the same with dadoRail and downstands removed and present.
+export async function walkUnchangedByDownstand() {
+  const { page, errors } = await open();
+  const probe = () => page.evaluate(() => {
+    const V = planner.v3, fi = 1, F = planner.plan[fi], wk = V.walkable(fi);
+    let grid = '';
+    for (let y = 0; y < F.h; y += 10) for (let x = 0; x < F.w; x += 10) grid += wk.canStand(x, y, V.WALK.radius) ? 1 : 0;
+    const vps = V.roomList(fi).filter(r => !r.outdoor).map(r => [V.roomViewpoint(fi, r.i), r.poly]).filter(v => v[0]), routes = [];
+    for (const [a] of vps) for (const [b, poly] of vps) if (a !== b) routes.push(V.walkRoute(wk, a, V.openStart(wk, b, poly) || b));
+    return { grid, routes: JSON.stringify(routes), n: routes.filter(Boolean).length, has: !!(F.dadoRail && F.downstands) };
+  });
+  const present = await probe();
+  assert(present.has, 'Ground has dadoRail and downstands');
+  await page.evaluate(() => { const F = planner.plan[1]; window.__keys = { dadoRail: F.dadoRail, downstands: F.downstands }; delete F.dadoRail; delete F.downstands; });
+  const removed = await probe();
+  await page.evaluate(() => Object.assign(planner.plan[1], window.__keys));
+  assert(present.n >= 1 && present.grid.includes('1'), 'glides found: ' + present.n);
+  assert.equal(present.grid, removed.grid, 'walk grid');
+  assert.equal(present.routes, removed.routes, 'glides');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
