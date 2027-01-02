@@ -310,3 +310,99 @@ export async function railProudOfItsWall() {
   assert(fronts.length > 10 && !bad.length, `${bad.length} rail points off 2 ± 1 cm: ${bad.slice(0, 12).join('; ')}`);
   assert.equal(errors.join('\n'), '', 'page errors');
 }
+
+// Task 3: the reception fireplace (Ground fixture 2, F.fireplaces) is a stone surround with a black
+// insert and a slate hearth, in place of the 0.9 m joinery box. The fixture runs along plan y against
+// the breast's face (plan x 72) and faces +x; centred at y 1039.5. The walk raster keeps the fixture.
+const FP = { face: 72, y: 1039.5 };
+/* The first Ground building hit of a ray down from 3.2 m at plan (x, y): { y, color } or null. */
+const downAt = (page, pts) => withBuilding(page, 1, (meshes, F, pts) => pts.map(([x, y]) => {
+  const o = F.origin, h = new THREE.Raycaster(new THREE.Vector3((o[0] + x) / 100, 3.2, (o[1] + y) / 100), new THREE.Vector3(0, -1, 0), 0, 4).intersectObjects(meshes, false)[0];
+  return h ? { y: +h.point.y.toFixed(4), color: h.object.material.color.getHexString() } : null;
+}), pts);
+
+// 14. No flat top at 0.9 m over fixture 2 any more (rays down on a 3 cm grid inside it).
+export async function fireplaceReplacesBox() {
+  const { page, errors } = await open();
+  const fp = await page.evaluate(() => planner.plan[1].fireplaces);
+  assert(fp && fp[0] && fp[0].fixture === 2, 'Ground fireplaces names fixture 2: ' + JSON.stringify(fp));
+  const pts = [];
+  for (let x = 52; x < 80; x += 3) for (let y = 999; y < 1081; y += 3) pts.push([x, y]);
+  const hits = await downAt(page, pts), box = hits.map((h, i) => h && Math.abs(h.y - 0.9) < 0.01 ? pts[i] : null).filter(Boolean);
+  assert.equal(JSON.stringify(box.slice(0, 6)), '[]', 'a 0.9 m top over fixture 2');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 15. The mantel shelf's top is at 1.25 m: a ray down at its centre (9 cm out from the breast).
+export async function mantelAt125() {
+  const { page, errors } = await open();
+  const [h] = await downAt(page, [[FP.face + 9, FP.y]]);
+  assert(h && Math.abs(h.y - 1.25) <= 0.02 && h.color === 'c9bea8', 'mantel top: ' + JSON.stringify(h));
+  // in the cutaway overview nothing of the part stands above the 1.1 m cut; full height it reaches 1.25 m
+  const top = await page.evaluate(() => {
+    const V = planner.v3, part = V.parts.find(p => p.name === 'fireplace'), F = planner.plan[1], o = F.origin;
+    if (!part) return null;
+    const mat = () => new THREE.MeshStandardMaterial(), wallMats = [mat(), mat()];
+    return [true, false].map(cutaway => {
+      const ctx = { fi: 1, F, cutaway, walking: false, export: false, light: true, wallH: cutaway ? 1.1 : F.ceil / 100, wallMats, mat, toWorldXZ: (f, x, y) => [(o[0] + x) / 100, (o[1] + y) / 100] };
+      let y = -Infinity;
+      for (const m of part.build(ctx)) {
+        m.updateMatrix(); m.geometry.applyMatrix4(m.matrix); m.geometry.computeBoundingBox();
+        // (full height, the wall filling the breast's recess over the insert runs up to the recess's head)
+        if (cutaway || m.material !== wallMats[1]) y = Math.max(y, m.geometry.boundingBox.max.y);
+        m.geometry.dispose();
+      }
+      return y;
+    });
+  });
+  assert(top && top[0] <= 1.1 + 1e-6, 'cutaway: the fireplace clipped at 1.1 m, top at ' + top);
+  assert(top && Math.abs(top[1] - 1.25) < 1e-6, 'full height: the surround top at 1.25 m: ' + top);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 16. The slate hearth: a ray down 30 cm in front of the breast stops at the hearth, ≤ 3 cm up.
+export async function hearthInFront() {
+  const { page, errors } = await open();
+  const [h] = await downAt(page, [[FP.face + 30, FP.y]]);
+  assert(h && h.y <= 0.03 && h.y > 0.005 && h.color === '2b2e31', 'hearth: ' + JSON.stringify(h));
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 17. Walking, facing the fireplace from 2.2 m, the pixel at the insert's centre is dark (luminance < 0.2).
+export async function insertIsDark() {
+  const { page, errors } = await show3d(1, true);
+  const r = await page.evaluate(({ face, y }) => {
+    const V = planner.v3, F = planner.plan[1], o = F.origin;
+    V.wp = { x: face + 220, y }; V.yaw = Math.atan2(220, 0); V.pitch = -0.15; V.eye = 1.6; V.placeWalker();
+    for (const h of V.lightingHooks) if (h.frame) h.frame(V);
+    V.camera.updateMatrixWorld(); V.renderer.render(V.scene, V.camera);
+    const el = V.renderer.domElement, W = el.width, H = el.height, c = document.createElement('canvas'); c.width = W; c.height = H;
+    const g = c.getContext('2d'); g.drawImage(el, 0, 0);
+    const p = new THREE.Vector3((o[0] + face + 6) / 100, 0.5, (o[1] + y) / 100).project(V.camera);
+    const sx = Math.round((p.x + 1) / 2 * W), sy = Math.round((1 - p.y) / 2 * H), d = g.getImageData(sx, sy, 1, 1).data;
+    const lin = v => { v /= 255; return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; };
+    return { sx, sy, W, H, rgb: [...d.slice(0, 3)], lum: 0.2126 * lin(d[0]) + 0.7152 * lin(d[1]) + 0.0722 * lin(d[2]) };
+  }, FP);
+  assert(r.sx > 0 && r.sx < r.W && r.sy > 0 && r.sy < r.H, 'insert on screen: ' + JSON.stringify(r));
+  assert(r.lum < 0.2, 'insert luminance: ' + JSON.stringify(r));
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 18. The fireplace changes nothing about walking: the Ground walk grid is the same without it, and
+//     fixture 2 is still joinery in the plan raster.
+export async function walkUnchangedByFireplace() {
+  const { page, errors } = await open();
+  const grid = () => page.evaluate(() => {
+    const V = planner.v3, F = planner.plan[1], wk = V.walkable(1);
+    let s = ''; for (let y = 0; y < F.h; y += 10) for (let x = 0; x < F.w; x += 10) s += wk.canStand(x, y, V.WALK.radius) ? 1 : 0;
+    return { s, cell: V.cell(1, 77, 1040), has: !!F.fireplaces };
+  });
+  const present = await grid();
+  await page.evaluate(() => { const F = planner.plan[1]; window.__fp = F.fireplaces; delete F.fireplaces; });
+  const removed = await grid();
+  await page.evaluate(() => { planner.plan[1].fireplaces = window.__fp; });
+  assert(present.has, 'Ground has fireplaces');
+  assert.equal(present.cell, 3, 'fixture 2 is joinery in the plan raster');
+  assert.equal(present.s, removed.s, 'walk grid');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}

@@ -11,7 +11,7 @@ const underlay = Object.fromEntries(plan.map(f => [f.id, 'data:image/webp;base64
 const data = `const PLAN = ${JSON.stringify(plan)};\nconst UNDERLAY = ${JSON.stringify(underlay)};`.replace(/</g, '\\u003c');
 const vendor = ['vendor/three.min.js', 'vendor/OrbitControls.js', 'vendor/GLTFExporter.js', 'vendor/RoomEnvironment.js'].map(read).join('\n;\n');
 // the 3D realism parts register into view3d.js's seam (BUILDING_PARTS, FURNITURE_OVERRIDES, LIGHTING_HOOKS)
-const parts = ['ceilings.js', 'windows.js', 'doors.js', 'skirting.js', 'furniture.js', 'daylight.js'].map(f => 'parts/' + f);
+const parts = ['ceilings.js', 'windows.js', 'doors.js', 'skirting.js', 'fireplace.js', 'furniture.js', 'daylight.js'].map(f => 'parts/' + f);
 const app = ['catalog.js', 'icons.js', 'core.js', 'walk.js', 'plan2d.js', 'view3d.js', ...parts, 'export.js', 'ui.js', 'app.js'].map(f => `// ---- ${f}\n` + read('src/js/' + f)).join('\n');
 const html = read('src/index.html')
   .replace('/*STYLE*/', () => read('src/styles.css'))

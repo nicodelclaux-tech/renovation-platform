@@ -53,9 +53,10 @@ const buildingCalls = page => page.evaluate(() => {
 });
 
 // Measured: 39 building draw calls on the ground-floor overview before merging, 12 after. With the
-// 3D realism parts (windows, doors, skirting, ceilings, daylight): 13 in the overview and 18 walking;
-// the bounds are those plus about 30%, still well short of the unmerged 39.
-const BUILDING_CALLS_MAX = 17, WALK_CALLS_MAX = 23;
+// 3D realism parts (windows, doors, skirting, ceilings, daylight): 13 in the overview and 18 walking.
+// The Ground fireplace's stone, insert and slate add three: 17 in the overview, 18 walking from the
+// start and 20 walking towards it. The bounds are those plus about 30%, still short of the unmerged 39.
+const BUILDING_CALLS_MAX = 22, WALK_CALLS_MAX = 26;
 
 // 1. The default ground-floor overview draws the building in a handful of calls; walls and floors are
 //    still there to pick (a click on the floor hits the floor mesh at floor level).

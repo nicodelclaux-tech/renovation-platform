@@ -240,6 +240,8 @@ function openings(fi) {
  *   pictureRail   cm: a 3 × 2 cm rail centred this high on the walls of the floor's living rooms (areas
  *                 of kind 'living'), while walking, broken where an opening's head reaches it
  *                 (parts/skirting.js).
+ *   fireplaces    [{ fixture, w, h, insert: [w, h], hearth: [w, d] }] (cm): that fixture is drawn as a
+ *                 stone surround w wide (shelf top at h), insert and hearth (parts/fireplace.js); 3D only.
  * gapHeight(fi, i) → { sill, head } (m): the measured values, the head at least the sill + 0.3 and 0.3 m
  * and at most 2 cm under the ceiling, the sill clamped to [0, head − 0.15]; without data, a window
  * 0.85 / 2.1 m, anything else 0 / 2.1 m (the ceiling where that is lower). Lintels, sills, window frames
@@ -300,9 +302,9 @@ function floorGroup(fi, cutaway, light, exporting = false) {
     m.rotation.x = -Math.PI / 2; m.position.y = 0.001; m.receiveShadow = true; grp.add(m);
   }
   // joinery: height depends on the room it sits in
-  const voids = F.voidFixtures || [];
+  const skip = (F.voidFixtures || []).concat((F.fireplaces || []).map(f => f.fixture));
   for (const [k, p] of F.fixtures.entries()) {
-    if (voids.includes(k)) continue;
+    if (skip.includes(k)) continue;
     let cx = 0, cy = 0; for (let i = 0; i < p.length; i += 2) { cx += p[i]; cy += p[i + 1]; } cx /= p.length / 2; cy /= p.length / 2;
     const area = F.areas.find(a => pointInPoly(cx, cy, a.p));
     const kind = area ? area.k : 'hall';
