@@ -3,7 +3,9 @@
 // ({ "<gap index>": [sill cm, head cm] }) or today's defaults (windows 0.85 / 2.1, others 0 / 2.1), the
 // head clamped to 2 cm under the ceiling and the sill below the head. Lintels, sills, window frames and
 // glass, door architraves and leaves and daylight follow it. voidFixtures are left out of the 3D only.
-import { open, assert } from './helpers.mjs';
+// Task 2: F.skirting (cm, default 12) sets the board's height; F.pictureRail (cm) adds a 3 × 2 cm rail
+// there while walking, across openings whose head is under it.
+import { open, assert, probeWalls, partMeshes } from './helpers.mjs';
 
 /* In the page: every Building mesh of floor fi in the export scene (walls full height, at floor level
  * 0), for `fn(meshes, F)`; the export is disposed afterwards. */
@@ -179,5 +181,81 @@ export async function frenchDoorSpan() {
   });
   assert.equal(own.gaps, 0, 'nothing drawn for gaps 1 and 12');
   assert(own.span >= 7, 'frame, mullions, rail and glass for the span: ' + own.span);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+/* Floor f in 3D with no furniture, walking or in the cutaway overview. */
+async function show3d(f, walk) {
+  const h = await open(), { page } = h;
+  await page.click('[data-mode="3d"]'); await page.waitForTimeout(900);
+  await page.evaluate(f => { planner.state.view.floor = f; planner.layout().items = []; planner.renderAll(); planner.v3.dirtyFurn = planner.v3.dirtyBuild = true; }, f);
+  if (walk) { await page.click('#walkBtn'); await page.waitForTimeout(500); }
+  await page.waitForFunction(() => !planner.v3.dirtyBuild && !planner.v3.dirtyFurn, null, { timeout: 6000 });
+  return h;
+}
+/* Of the probed faces, those whose rays at the two heights stop `proud` m apart (±2 mm). */
+const stepped = (faces, proud) => faces.filter(({ d }) => Math.abs(d[0] - d[1] - proud) < 0.002);
+
+// 7. Ground's skirting is 22 cm: a ray at 20 cm meets the board's face 1.5 cm proud, one at 24 cm the wall.
+export async function groundSkirtingIs22() {
+  const { page, errors } = await show3d(1, true);
+  const faces = await probeWalls(page, { f: 1, ys: [0.24, 0.2] }), on = stepped(faces, 0.015);
+  assert.equal(await page.evaluate(() => planner.plan[1].skirting), 22, 'Ground skirting');
+  assert(faces.length > 30 && on.length > faces.length * 0.8, `board at 20 cm, wall at 24 cm (${on.length} of ${faces.length})`);
+  assert(on.every(({ d }) => Math.abs(d[0] - 0.3) < 0.002), 'at 24 cm the ray reaches the wall face');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 8. Floors without the key keep the 12 cm board: on floor 2 a ray at 14 cm reaches the wall.
+export async function otherFloorsSkirting12() {
+  const { page, errors } = await show3d(2, true);
+  const faces = await probeWalls(page, { f: 2, ys: [0.14, 0.06] }), on = stepped(faces, 0.015);
+  assert(faces.length > 30 && on.length > faces.length * 0.8, `board at 6 cm, wall at 14 cm (${on.length} of ${faces.length})`);
+  assert(on.every(({ d }) => Math.abs(d[0] - 0.3) < 0.002), 'at 14 cm the ray reaches the wall face');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 9. Walking on Ground, rays at 2.85 m toward the reception's walls, all four ways, meet the picture rail
+//    2 cm proud (the wall at 2.95 m). The overview and the export build no rail.
+export async function pictureRailWhileWalking() {
+  const { page, errors } = await show3d(1, true);
+  assert.equal(await page.evaluate(() => planner.plan[1].pictureRail), 285, 'Ground picture rail');
+  const faces = await probeWalls(page, { f: 1, ys: [2.95, 2.85], kind: 'living' }), on = stepped(faces, 0.02);
+  const ways = new Set(on.map(({ dir }) => dir.join()));
+  assert(on.length > faces.length * 0.6 && ways.size === 4, `rail on the reception walls (${on.length} of ${faces.length}, ${ways.size} ways)`);
+  const top = async flags => Math.max(...(await partMeshes(page, flags))[1].meshes.flatMap(m => m.tris.flat().map(v => v[1])));
+  const walkTop = await top({ walking: true });
+  assert(Math.abs(walkTop - 286.5) < 0.01, 'the rail is 3 cm tall round 2.85 m: top at ' + walkTop);
+  assert(Math.abs(await top({}) - 22) < 0.01, 'no rail in the overview');
+  assert(Math.abs(await top({ export: true }) - 22) < 0.01, 'no rail in the export');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 10. No other floor has a rail: walking, the skirting part builds nothing over its 12 cm board.
+export async function noRailOnOtherFloors() {
+  const { page, errors } = await show3d(1, false);
+  const floors = await partMeshes(page, { walking: true });
+  for (const [fi, { meshes }] of floors.entries()) if (fi !== 1) {
+    const top = Math.max(...meshes.flatMap(m => m.tris.flat().map(v => v[1])));
+    assert(Math.abs(top - 12) < 0.01, `floor ${fi}: top of the skirting part at ${top} cm`);
+  }
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 11. The French door's threshold (10 cm) is under the board: the skirting breaks across the span's
+//     width and its band is cut to the span, as at a door; walking, the rail breaks across the wall filling over its head.
+export async function skirtingBreaksAtFrenchDoor() {
+  const { page, errors } = await show3d(1, false);
+  const s = await page.evaluate(() => planner.plan[1].glazedSpans[0]);
+  for (const flags of [{}, { walking: true }]) {
+    const [board, band] = (await partMeshes(page, flags))[1].meshes, bad = [];
+    for (const m of [board, band]) for (const t of m.tris) for (let i = 0; i <= 8; i++) for (let j = 0; j <= 8 - i; j++) {
+      const v = [0, 1, 2].map(k => (t[0][k] * i + t[1][k] * j + t[2][k] * (8 - i - j)) / 8);
+      const [x0, x1] = v[1] > 200 ? s.fill : [s.x0, s.x1];
+      // the board nowhere in front of the span; the band (a floor shadow) not in its rectangle
+      if (v[0] > x0 + 0.5 && v[0] < x1 - 0.5 && Math.abs(v[2] - s.y) < (m === board ? 15 : s.depth / 2 - 0.5)) bad.push(`${m.name} ${v.map(Math.round)}`);
+    }
+    assert(!bad.length, `${JSON.stringify(flags)}: ${bad.length} points across the span: ${[...new Set(bad)].slice(0, 8).join('; ')}`);
+  }
   assert.equal(errors.join('\n'), '', 'page errors');
 }

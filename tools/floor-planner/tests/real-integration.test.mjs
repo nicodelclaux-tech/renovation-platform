@@ -17,9 +17,9 @@ const download = async (page, id) => {
 
 /* In-page: what of each part a building root holds (the merged floor meshes are in floor coordinates):
  * ceilings (faces down, level, at a floor's ceiling height), window frames ('win-frame'), door leaves
- * ('Door leaf'), skirting (the board's level top at 12 cm), daylight patches ('day_patch'), spot
+ * ('Door leaf'), skirting (the board's level top, at skirtOf() m: 12 cm by default), daylight patches ('day_patch'), spot
  * lights and lights of any kind. */
-const PARTS_IN = `(root, ceilOf) => {
+const PARTS_IN = `(root, ceilOf, skirtOf = () => 0.12) => {
   const n = { ceiling: 0, frame: 0, leaf: 0, skirting: 0, patch: 0, spot: 0, light: 0 };
   root.traverse(o => {
     if (o.isLight) { n.light++; if (o.name === 'day_spot') n.spot++; }
@@ -33,7 +33,7 @@ const PARTS_IN = `(root, ceilOf) => {
       const y = p.getY(i), level = Math.abs(p.getY(i + 1) - y) < 1e-4 && Math.abs(p.getY(i + 2) - y) < 1e-4;
       if (!level) continue;
       if (H && Math.abs(y - H) < 1e-3 && nm && nm.getY(i) < -0.99) { n.ceiling++; break; }
-      if (Math.abs(y - 0.12) < 1e-4 && nm && nm.getY(i) > 0.99) n.skirting++;
+      if (Math.abs(y - skirtOf()) < 1e-4 && nm && nm.getY(i) > 0.99) n.skirting++;
     }
   });
   return n;
@@ -67,7 +67,7 @@ export async function glbHasTrimNotCeilings() {
     root.updateMatrixWorld(true);
     const out = root.children.map((fl, fi) => {
       const F = planner.plan[fi];
-      return { ...parts(fl, () => F.ceil / 100), windows: V.openings(fi).some(o => o.kind === 'window'), doors: V.openings(fi).some(o => o.kind === 'door') };
+      return { ...parts(fl, () => F.ceil / 100, () => (F.skirting || 12) / 100), windows: V.openings(fi).some(o => o.kind === 'window'), doors: V.openings(fi).some(o => o.kind === 'door') };
     });
     V.disposeExport(root);
     return out;
@@ -97,7 +97,7 @@ export async function allPartsTogether() {
     const V = planner.v3, parts = eval(src), F = planner.plan[planner.state.view.floor];
     V.building.updateMatrixWorld(true);
     V.renderer.render(V.scene, V.camera);
-    return { floor: planner.state.view.floor, walk: V.walk, ...parts(V.building, () => F.ceil / 100) };
+    return { floor: planner.state.view.floor, walk: V.walk, ...parts(V.building, () => F.ceil / 100, () => (F.skirting || 12) / 100) };
   }, PARTS_IN);
   assert(n.walk && n.floor === 1, 'walking on the ground floor');
   for (const k of ['ceiling', 'frame', 'leaf', 'patch', 'spot']) assert(n[k] > 0, `${k} present: ${JSON.stringify(n)}`);

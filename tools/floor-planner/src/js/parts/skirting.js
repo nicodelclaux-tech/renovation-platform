@@ -1,17 +1,24 @@
 // parts/skirting.js — Lane 4: skirting boards and wall edges; registers into the seam in view3d.js.
 {
-  /* Skirting is 12 cm tall and 1.5 cm proud of the wall; the edge band is a soft shadow on the floor
-   * from the wall face out to 12 cm, so 10.5 cm of it shows in front of the board. */
-  const SK_H = 0.12, DEPTH = 1.5, BAND = 12;
+  /* Skirting is F.skirting cm tall (12 by default) and 1.5 cm proud of the wall; the edge band is a soft
+   * shadow on the floor from the wall face out to 12 cm, so 10.5 cm of it shows in front of the board.
+   * A picture rail (F.pictureRail, cm) is 3 cm tall and 2 cm proud. */
+  const DEPTH = 1.5, BAND = 12, RAIL = [3, 2];
 
   /* The runs of skirting per floor (the plan never changes): along the wall faces and window sills that
-   * border an indoor room, broken at the door openings (every gap that is not a window).
+   * border an indoor room, broken at the door openings (every gap that is not a window, and a glazed
+   * span's width). With `rail` (cm), the picture rail's: broken only where an opening's head reaches
+   * the rail (and across a span's wall filling), running across the faces of lower openings instead.
    * { from, to: { p: plan cm on the face, m: offset per cm out from it (mitred), d: board depth, cm },
    *   n: unit normal out, cuts: the gaps the edge band is cut to }. */
   const CACHE = new Map();
-  const runs = fi => {
-    if (CACHE.has(fi)) return CACHE.get(fi);
-    const F = PLAN[fi], out = [];
+  const runs = (fi, rail) => {
+    const key = fi + ':' + rail;
+    if (CACHE.has(key)) return CACHE.get(key);
+    const F = PLAN[fi], out = [], dep = rail ? RAIL[1] : DEPTH;
+    // [x, y, w, h, win, head cm]: the gaps no glazed span replaces, and the spans as doors
+    const gaps = F.gaps.map((g, i) => !gapReplaced(fi, i) && [...g, gapHeight(fi, i).head * 100]).filter(Boolean)
+      .concat((F.glazedSpans || []).map(s => { const [a, b] = rail && s.fill || [s.x0, s.x1]; return [a, s.y - s.depth / 2, b - a, s.depth, 0, Infinity]; }));
     const inWall = (x, y) => F.walls.some(g => g.filter(r => pointInPoly(x, y, r)).length % 2 === 1);
     // some fixtures (WC pans, basins) are cut out of the room polygons: those count as room too
     const rooms = F.areas.concat(F.fixtures.filter(p => {
@@ -60,7 +67,7 @@
         if (e.len < 12 && p.spans.some(s => s[1] > p.len - 1e-6) && q.spans.some(s => s[0] < 1e-6)) e.spans = [[0, e.len]];
       });
       const mitre = (n, m) => { const c = 1 + n[0] * m[0] + n[1] * m[1]; return c < 0.3 ? n : [(n[0] + m[0]) / c, (n[1] + m[1]) / c]; };
-      for (const e of edges) e.cut = e.spans.flatMap(s => outsideOpenings(F.gaps, e, s));
+      for (const e of edges) e.cut = e.spans.flatMap(s => outsideOpenings(gaps, e, s, dep));
       edges.forEach((e, i) => {
         const prev = edges[(i + N - 1) % N], next = edges[(i + 1) % N];
         // an end mitres round its corner only where the next face carries skirting up to that corner,
@@ -69,31 +76,33 @@
         const mb = next.cut.some(s => s[0] < 0.5) ? mitre(e.n, next.n) : e.n;
         const end = (t, m, whole) => {
           const p = [e.a[0] + e.d[0] * t, e.a[1] + e.d[1] * t];
-          return { p, m: whole && !inGap(F, p[0] + m[0] * DEPTH, p[1] + m[1] * DEPTH) ? m : e.n, d: DEPTH };
+          return { p, m: whole && !inGap(gaps, p[0] + m[0] * dep, p[1] + m[1] * dep) ? m : e.n, d: dep };
         };
-        for (const [t0, t1] of e.cut) out.push({ from: end(t0, ma, t0 < 0.5), to: end(t1, mb, t1 > e.len - 0.5), n: e.n, cuts: F.gaps });
+        for (const [t0, t1] of e.cut) out.push({ from: end(t0, ma, t0 < 0.5), to: end(t1, mb, t1 > e.len - 0.5), n: e.n, cuts: gaps });
       });
     });
-    out.push(...sillRuns(F, out, roomSpans));
-    CACHE.set(fi, out);
+    // the skirting runs along window sills, cut at doors; the rail along openings under it, cut at the rest
+    const low = g => rail ? g[5] < rail : g[4];
+    out.push(...sillRuns(gaps.filter(low), gaps.filter(g => !low(g)), out, roomSpans, dep));
+    CACHE.set(key, out);
     return out;
   };
   /* Under a window the wall is the sill box floorGroup builds from the gap rectangle, which no wall
    * ring crosses: its long sides that face a room get skirting too, cut at doors only. Where a wall
    * run ends beside the sill (traced a few cm apart), the sill run starts there, with its front in
    * line with that wall's board, but at least 5 mm proud of the sill. Where instead a side wall's run
-   * comes up to the sill's end, the two are mitred into an inner corner. */
-  const sillRuns = (F, walls, roomSpans) => {
-    const out = [], doors = F.gaps.filter(g => !g[4]);
+   * comes up to the sill's end, the two are mitred into an inner corner. (The rail runs the same way
+   * along the lintels of openings under it: `along` are the gaps run along, `doors` those cut at.) */
+  const sillRuns = (along, doors, walls, roomSpans, dep) => {
+    const out = [];
     const ends = walls.flatMap(r => [{ end: r.from, other: r.to, n: r.n }, { end: r.to, other: r.from, n: r.n }]);
-    for (const [gx, gy, gw, gh, win] of F.gaps) {
-      if (!win) continue;
+    for (const [gx, gy, gw, gh] of along) {
       const k = gw >= gh ? 0 : 1, c = 1 - k, lo = [gx, gy], size = [gw, gh];
       for (const sign of [-1, 1]) {
         const a = [0, 0], d = [0, 0], n = [0, 0], len = size[k];
         a[k] = lo[k]; a[c] = lo[c] + (sign > 0 ? size[c] : 0); d[k] = 1; n[c] = sign;
         const e = { a, d, n, len };
-        for (const span of roomSpans(a, d, n, len)) for (const [t0, t1] of outsideOpenings(doors, e, span)) {
+        for (const span of roomSpans(a, d, n, len)) for (const [t0, t1] of outsideOpenings(doors, e, span, dep)) {
           const end = (t, atSillEnd, inward) => {
             const p = [a[0] + d[0] * t, a[1] + d[1] * t];
             let near = null, best = Infinity;
@@ -103,16 +112,16 @@
             }
             if (near) {
               p[k] = near.end.p[k];
-              return { p, m: n, d: Math.max(0.5, (near.end.p[c] - a[c]) * sign + DEPTH) };
+              return { p, m: n, d: Math.max(0.5, (near.end.p[c] - a[c]) * sign + dep) };
             }
             // a side wall: its end is at (or a little short of) the sill face, and the corner is inner
             const side = atSillEnd && ends.find(w => Math.abs(w.n[k]) > 0.9 && w.n[k] * inward > 0 && (w.other.p[c] - w.end.p[c]) * sign > 0 &&
               Math.abs(w.end.p[k] - p[k]) <= 3 && Math.abs(w.end.p[c] - a[c]) <= 10);
-            if (!side) return { p, m: n, d: DEPTH };
+            if (!side) return { p, m: n, d: dep };
             const m = [n[0] + side.n[0], n[1] + side.n[1]];
             p[k] = side.end.p[k];
             side.end.p = p.slice(); side.end.m = m;
-            return { p, m, d: DEPTH };
+            return { p, m, d: dep };
           };
           out.push({ from: end(t0, t0 < 0.5, 1), to: end(t1, t1 > len - 0.5, -1), n, cuts: doors });
         }
@@ -120,11 +129,11 @@
     }
     return out;
   };
-  const inGap = (F, x, y) => F.gaps.some(([gx, gy, gw, gh]) => x > gx && x < gx + gw && y > gy && y < gy + gh);
-  /* The parts of span [t0, t1] of edge e whose skirting, DEPTH out from the face, stays out of every
+  const inGap = (gaps, x, y) => gaps.some(([gx, gy, gw, gh]) => x > gx && x < gx + gw && y > gy && y < gy + gh);
+  /* The parts of span [t0, t1] of edge e whose skirting, dep out from the face, stays out of every
    * one of the gaps. Across a gap's wall it is grown by 8 cm: wall faces and gap rectangles are traced a few
    * cm apart. */
-  const outsideOpenings = (gaps, e, span) => {
+  const outsideOpenings = (gaps, e, span, dep) => {
     let spans = [span];
     for (const [gx, gy, gw, gh, win] of gaps) {
       const alongX = gw >= gh;
@@ -133,7 +142,7 @@
       const mx = alongX ? 0.05 : across, my = alongX ? across : 0.05;
       let lo = 0, hi = e.len;
       for (const [k, min, max] of [[0, gx - mx, gx + gw + mx], [1, gy - my, gy + gh + my]]) {
-        const p = e.a[k], v = e.d[k], from = min - Math.max(0, e.n[k] * DEPTH), to = max - Math.min(0, e.n[k] * DEPTH);
+        const p = e.a[k], v = e.d[k], from = min - Math.max(0, e.n[k] * dep), to = max - Math.min(0, e.n[k] * dep);
         if (Math.abs(v) < 1e-9) { if (p <= from || p >= to) hi = -1; continue; }
         const u = (from - p) / v, w = (to - p) / v;
         lo = Math.max(lo, Math.min(u, w)); hi = Math.min(hi, Math.max(u, w));
@@ -195,18 +204,23 @@
   };
 
   BUILDING_PARTS.push({ name: 'skirting', build(ctx) {
-    const o = ctx.F.origin, found = runs(ctx.fi);
+    const F = ctx.F, o = F.origin, found = runs(ctx.fi), R = F.pictureRail;
     if (!found.length) return [];
     const at = (e, u, y, s, t) => [(o[0] + e.p[0] + e.m[0] * u) / 100, y, (o[1] + e.p[1] + e.m[1] * u) / 100, s, t];
     const board = [], band = [];
-    for (const { from, to, n } of found) {
+    // boards from y0 to y1 (m): front, top, ends, and (the rail, seen from below) the underside
+    const boxes = (list, y0, y1, under) => { for (const { from, to, n } of list) {
       const len = Math.hypot(to.p[0] - from.p[0], to.p[1] - from.p[1]), d = [(to.p[0] - from.p[0]) / len, 0, (to.p[1] - from.p[1]) / len];
-      const front = [at(from, from.d, 0), at(to, to.d, 0), at(to, to.d, SK_H), at(from, from.d, SK_H)];
+      const front = [at(from, from.d, y0), at(to, to.d, y0), at(to, to.d, y1), at(from, from.d, y1)];
       board.push({ v: front, normal: [n[0], 0, n[1]] });
-      board.push({ v: [at(from, 0, SK_H), at(to, 0, SK_H), front[2], front[3]], normal: [0, 1, 0] });
-      board.push({ v: [at(from, 0, 0), front[0], front[3], at(from, 0, SK_H)], normal: [-d[0], 0, -d[2]] });
-      board.push({ v: [at(to, 0, 0), front[1], front[2], at(to, 0, SK_H)], normal: d });
-    }
+      board.push({ v: [at(from, 0, y1), at(to, 0, y1), front[2], front[3]], normal: [0, 1, 0] });
+      if (under) board.push({ v: [at(from, 0, y0), at(to, 0, y0), front[1], front[0]], normal: [0, -1, 0] });
+      board.push({ v: [at(from, 0, y0), front[0], front[3], at(from, 0, y1)], normal: [-d[0], 0, -d[2]] });
+      board.push({ v: [at(to, 0, y0), front[1], front[2], at(to, 0, y1)], normal: d });
+    } };
+    boxes(found, 0, (F.skirting || 12) / 100);
+    // the picture rail only while walking, like the cornice (the overview looks down over cut walls)
+    if (R && ctx.walking) boxes(runs(ctx.fi, R), (R - RAIL[0] / 2) / 100, (R + RAIL[0] / 2) / 100, true);
     // just above the floor finishes (1 mm), below rugs; cut to the openings, which it can reach into
     for (const { from, to, cuts } of found) {
       const q = [at(from, 0, 0.004, 0, 0), at(to, 0, 0.004, 1, 0), at(to, BAND, 0.004, 1, 1), at(from, BAND, 0.004, 0, 1)];

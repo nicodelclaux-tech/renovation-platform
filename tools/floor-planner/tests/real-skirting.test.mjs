@@ -1,7 +1,8 @@
-// Lane 4, skirting and wall edges (3D realism plan, Task 4): a 12 cm × 1.5 cm trim board along the
+// Lane 4, skirting and wall edges (3D realism plan, Task 4): a 12 cm × 1.5 cm trim board (the floor's
+// `skirting` cm tall where it sets one: Ground's is 22, see real-scan) along the
 // wall faces and window sills that border indoor rooms, broken at door openings, and a soft dark edge
 // band on the floor where wall meets floor (not exported).
-import { open, assert } from './helpers.mjs';
+import { open, assert, probeWalls, partMeshes } from './helpers.mjs';
 
 const settle = (page, ms = 400) => page.waitForTimeout(ms);
 const rebuilt = page => page.waitForFunction(() => !planner.v3.dirtyBuild && !planner.v3.dirtyFurn, null, { timeout: 6000 });
@@ -18,74 +19,28 @@ async function show(walk) {
   return h;
 }
 
-/* Rays from 30 cm in front of ground-floor wall faces, level, at 6 cm and 20 cm: the first face
- * found that meets the description (the 20 cm ray hits a face 30 cm ahead, square on). */
-const probeWalls = (page, root = 'view') => page.evaluate(([f, root]) => {
-  const V = planner.v3;
-  let target = V.building, y0 = V.floorElev(f), ex = null;
-  if (root === 'export') {
-    ex = V.exportScene(); ex.updateMatrixWorld(true);
-    const fl = ex.children[f]; target = fl.getObjectByName('Building'); y0 = fl.position.y;
-  } else target.updateMatrixWorld(true);
-  const o = planner.plan[f].origin, found = [];
-  const inPoly = (x, y, p) => {
-    let c = false;
-    for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > y) !== (p[j + 1] > y) && x < (p[j] - p[i]) * (y - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) c = !c;
-    return c;
-  };
-  for (const a of planner.plan[f].areas.filter(a => a.k !== 'outdoor')) {
-    let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
-    for (let i = 0; i < a.p.length; i += 2) { x0 = Math.min(x0, a.p[i]); x1 = Math.max(x1, a.p[i]); z0 = Math.min(z0, a.p[i + 1]); z1 = Math.max(z1, a.p[i + 1]); }
-    for (let x = x0 + 40; x < x1 - 40; x += 37) for (let z = z0 + 40; z < z1 - 40; z += 37) for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
-      const cast = (y, back) => {
-        const from = new THREE.Vector3((o[0] + x) / 100, y0 + y, (o[1] + z) / 100), dir = new THREE.Vector3(dx, 0, dz);
-        const h = new THREE.Raycaster(from.addScaledVector(dir, back), dir, 0, 20).intersectObject(target, true)[0];
-        return h && { d: h.distance, n: h.face.normal.clone().transformDirection(h.object.matrixWorld).dot(dir), p: h.point };
-      };
-      const far = cast(0.2, 0);
-      if (!far || far.d < 0.4 || far.n > -0.999) continue;
-      // walls only, not joinery: 2 cm behind the face is inside a wall polygon
-      const px = far.p.x * 100 - o[0] + dx * 2, pz = far.p.z * 100 - o[1] + dz * 2;
-      if (!planner.plan[f].walls.some(g => g.filter(ring => inPoly(px, pz, ring)).length % 2)) continue;
-      const back = far.d - 0.3, high = cast(0.2, back), low = cast(0.06, back), above = cast(0.125, back), top = cast(0.115, back);
-      if (high && low && above && top) found.push({ high: high.d, low: low.d, above: above.d, top: top.d });
-    }
-  }
-  if (ex) V.disposeExport(ex);
-  return found;
-}, [GF, root]);
+/* The probe (helpers.mjs) at the heights the board is checked at: [high, low, above, top] = 8 cm over
+ * its top (the wall), 6 cm (the board), and 5 mm over and under its top. */
+const probeBoard = async (page, root = 'view') => {
+  const H = await page.evaluate(f => (planner.plan[f].skirting || 12) / 100, GF);
+  return (await probeWalls(page, { f: GF, ys: [H + 0.08, 0.06, H + 0.005, H - 0.005], root })).map(({ d }) => ({ high: d[0], low: d[1], above: d[2], top: d[3] }));
+};
 
 /* Faces with skirting: the low ray stops 1.5 cm short of where the high one does. */
 const skirted = faces => faces.filter(r => Math.abs(r.high - r.low - 0.015) < 0.002);
 
-// 1. A level ray at 6 cm hits skirting 1.5 cm proud of the wall face; at 20 cm it hits the wall.
+// 1. A level ray at 6 cm hits skirting 1.5 cm proud of the wall face; 8 cm over its top (the floor's
+//    skirting, 12 cm by default) it hits the wall.
 export async function skirtingAlongWalls() {
   const { page, errors } = await show(true);
-  const faces = await probeWalls(page);
+  const faces = await probeBoard(page);
   assert(faces.length > 30, `enough wall faces probed (${faces.length})`);
   const on = skirted(faces);
   assert(on.length > faces.length * 0.8, `most indoor wall faces have skirting (${on.length} of ${faces.length})`);
-  assert(on.every(r => Math.abs(r.high - 0.3) < 0.002), 'at 20 cm the ray reaches the wall face');
-  assert(on.every(r => Math.abs(r.top - r.low) < 0.002 && Math.abs(r.above - r.high) < 0.002), 'the board is 12 cm tall');
+  assert(on.every(r => Math.abs(r.high - 0.3) < 0.002), '8 cm over the board the ray reaches the wall face');
+  assert(on.every(r => Math.abs(r.top - r.low) < 0.002 && Math.abs(r.above - r.high) < 0.002), 'the board is the floor\'s skirting height (12 cm by default)');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
-
-/* What the skirting part builds for every floor: each mesh's name and its triangles in plan cm. */
-const partMeshes = (page, flags = {}) => page.evaluate(flags => planner.plan.map((F, fi) => {
-  const V = planner.v3, part = V.parts.find(p => p.name === 'skirting');
-  const trim = new THREE.MeshStandardMaterial();
-  const ctx = { fi, F, cutaway: false, walking: false, export: false, light: true, wallH: F.ceil / 100, wallMats: [trim, trim], mat: () => trim,
-    toWorldXZ: (f, x, y) => [(planner.plan[f].origin[0] + x) / 100, (planner.plan[f].origin[1] + y) / 100], ...flags };
-  const out = part.build(ctx).map(m => {
-    const a = m.geometry.attributes.position, tris = [];
-    for (let i = 0; i < a.count; i += 3) tris.push([0, 1, 2].map(k => [a.getX(i + k) * 100 - F.origin[0], a.getY(i + k) * 100, a.getZ(i + k) * 100 - F.origin[1]]));
-    const r = { name: m.name, trim: m.material === trim, tris };
-    m.geometry.dispose();
-    return r;
-  });
-  trim.dispose();
-  return { gaps: F.gaps, meshes: out };
-}), flags);
 
 // 2. No skirting (and no edge band) inside any door opening's clear rectangle, on any floor (windows
 //    keep theirs: there is wall under them).
@@ -179,7 +134,7 @@ export async function skirtingInCutawayAndExport() {
   const { page, errors } = await show(false);
   assert.equal(await page.evaluate(() => planner.v3.cutaway && !planner.v3.walk), true, 'cutaway overview');
   for (const root of ['view', 'export']) {
-    const faces = await probeWalls(page, root), on = skirted(faces);
+    const faces = await probeBoard(page, root), on = skirted(faces);
     assert(on.length > faces.length * 0.8 && on.length > 30, `${root}: skirting on the walls (${on.length} of ${faces.length})`);
   }
   const names = (await partMeshes(page, { export: true }))[GF].meshes.map(m => m.name);
@@ -220,7 +175,7 @@ export async function skirtingUnderWindows() {
             const h = new THREE.Raycaster(new THREE.Vector3((o[0] + x) / 100, V.floorElev(f) + y, (o[1] + z) / 100), dir).intersectObject(V.building, true)[0];
             return h && h.distance * 100;
           };
-          out.push({ gap: [gx, gy, gw, gh], low: cast(0.06), high: cast(0.2) });
+          out.push({ gap: [gx, gy, gw, gh], low: cast(0.06), high: cast(0.3) });
         }
       }
     return out;
