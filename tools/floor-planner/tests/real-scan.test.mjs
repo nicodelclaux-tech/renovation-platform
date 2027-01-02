@@ -406,3 +406,21 @@ export async function walkUnchangedByFireplace() {
   assert.equal(present.s, removed.s, 'walk grid');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
+
+// 19. In the cutaway, the 1.1 m cut over the back of the surround is stone alone: a ray down at plan
+//     x 73 over the fireplace's centre meets no other top (the recess's wall filling) at the cut.
+export async function cutawayTopIsStone() {
+  const { page, errors } = await open();
+  const r = await page.evaluate(({ face, y }) => {
+    const V = planner.v3, part = V.parts.find(p => p.name === 'fireplace'), F = planner.plan[1], o = F.origin;
+    const mat = c => new THREE.MeshStandardMaterial({ color: c }), wallMats = [mat('#ff0000'), mat('#00ff00')];
+    const ctx = { fi: 1, F, cutaway: true, walking: false, export: false, light: true, wallH: 1.1, wallMats, mat: c => mat(c), toWorldXZ: (f, x, y) => [(o[0] + x) / 100, (o[1] + y) / 100] };
+    const meshes = part.build(ctx);
+    meshes.forEach(m => m.updateMatrixWorld(true));
+    const hits = new THREE.Raycaster(new THREE.Vector3((o[0] + face + 1) / 100, 3, (o[1] + y) / 100), new THREE.Vector3(0, -1, 0), 0, 4).intersectObjects(meshes, false);
+    meshes.forEach(m => m.geometry.dispose());
+    return hits.filter(h => Math.abs(h.point.y - 1.1) < 1e-4).map(h => [].concat(h.object.material)[h.face.materialIndex || 0].color.getHexString());
+  }, FP);
+  assert.equal(JSON.stringify(r), '["c9bea8"]', 'tops at the 1.1 m cut');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}

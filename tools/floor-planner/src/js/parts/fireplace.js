@@ -38,10 +38,11 @@
       box(-iw / 2, iw / 2, back, 6, 0, I, mat('#1c1c1d', { roughness: 0.7 }));
       box(-hw / 2, hw / 2, 0, hd, 0, 0.02, mat('#2b2e31', { roughness: 0.6 }));
       // a gap in the breast (the recess the fixture filled) is wall over the insert, up to its head
+      // (in the cutaway, only up to the breast face: the frieze's cut top is there)
       F.gaps.forEach(([gx, gy, gw, gh], i) => {
         if (!pointInPoly(gx + gw / 2, gy + gh / 2, p)) return;
         const L = [gx, gy], H = [gx + gw, gy + gh], u = [L, H].map(q => (q[fr.c] - fr.back) * fr.s);
-        box(L[fr.k] - fr.mid, H[fr.k] - fr.mid, Math.min(back, ...u), Math.max(...u), I, gapHeight(ctx.fi, i).head, ctx.cutaway ? [W[1], W[1], W[0], W[1], W[1], W[1]] : W[1]);
+        box(L[fr.k] - fr.mid, H[fr.k] - fr.mid, Math.min(back, ...u), ctx.cutaway ? 0 : Math.max(...u), I, gapHeight(ctx.fi, i).head, ctx.cutaway ? [W[1], W[1], W[0], W[1], W[1], W[1]] : W[1]);
       });
     }
     return out;
