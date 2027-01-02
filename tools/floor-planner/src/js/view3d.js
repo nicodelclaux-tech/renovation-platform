@@ -237,8 +237,9 @@ function openings(fi) {
  *                 the head to the ceiling (and from the floor where the fill runs past the frame). The gaps it replaces draw nothing in 3D. 3D only: walking and
  *                 the plan read F.gaps, so the walker passes through the span as before.
  *   skirting      cm: the skirting board's height (default 12).
- *   pictureRail   cm: a 3 × 2 cm rail centred this high, while walking, broken where an opening's head
- *                 reaches it (parts/skirting.js).
+ *   pictureRail   cm: a 3 × 2 cm rail centred this high on the walls of the floor's living rooms (areas
+ *                 of kind 'living'), while walking, broken where an opening's head reaches it
+ *                 (parts/skirting.js).
  * gapHeight(fi, i) → { sill, head } (m): the measured values, the head at least the sill + 0.3 and 0.3 m
  * and at most 2 cm under the ceiling, the sill clamped to [0, head − 0.15]; without data, a window
  * 0.85 / 2.1 m, anything else 0 / 2.1 m (the ceiling where that is lower). Lintels, sills, window frames

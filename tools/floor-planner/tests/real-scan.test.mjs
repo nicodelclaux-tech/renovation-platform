@@ -259,3 +259,54 @@ export async function skirtingBreaksAtFrenchDoor() {
   }
   assert.equal(errors.join('\n'), '', 'page errors');
 }
+
+/* The Ground rail's fronts, walking: [[x, y], [x, y]] plan cm at their foot (283.5 cm), one per run, from
+ * the front faces (upright, longer than 6 cm: not the ends, top or underside). */
+const railFronts = async page => (await partMeshes(page, { walking: true }))[1].meshes[0].tris.flatMap(t => {
+  const foot = t.filter(v => Math.abs(v[1] - 283.5) < 0.01), head = t.filter(v => Math.abs(v[1] - 286.5) < 0.01);
+  return foot.length === 2 && head.length === 1 && Math.hypot(foot[0][0] - foot[1][0], foot[0][2] - foot[1][2]) > 6 ? [foot.map(v => [v[0], v[2]])] : [];
+});
+
+// 12. The rail is on the walls of living rooms only: every run fronts the reception, none the hall or
+//     the bathroom (the scan has a dado rail in the hall, nothing in the bathroom); pictureRailWhileWalking
+//     finds it on all four reception walls.
+export async function railInLivingRoomsOnly() {
+  const { page, errors } = await show3d(1, false);
+  const fronts = await railFronts(page);
+  assert(fronts.length > 10, 'rail runs: ' + fronts.length);
+  const kinds = await page.evaluate(fronts => {
+    const F = planner.plan[1], inPoly = (x, y, p) => { let c = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > y) !== (p[j + 1] > y) && x < (p[j] - p[i]) * (y - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) c = !c; return c; };
+    return fronts.map(([a, b]) => {
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]), n = [-(b[1] - a[1]) / L, (b[0] - a[0]) / L], m = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2];
+      const out = [];
+      for (const s of [1, -1]) for (const u of [5, 15]) { const ar = F.areas.find(ar => inPoly(m[0] + s * n[0] * u, m[1] + s * n[1] * u, ar.p)); if (ar) out.push(ar.k); }
+      return [...new Set(out)].join('+') || 'none';
+    });
+  }, fronts);
+  const bad = kinds.map((k, i) => [k, fronts[i].map(p => p.map(Math.round))]).filter(([k]) => k !== 'living');
+  assert(!bad.length, `rail runs not fronting the reception: ${JSON.stringify(bad.slice(0, 10))}`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 13. Along every rail run (3 cm clear of its ends, where corners are mitred), the rail's front is
+//     2 ± 1 cm from the wall or lintel behind it: no wedge where a lintel is out of line with its wall.
+export async function railProudOfItsWall() {
+  const { page, errors } = await show3d(1, false);
+  const fronts = await railFronts(page);
+  const bad = await withBuilding(page, 1, (meshes, F, fronts) => {
+    const o = F.origin, out = [];
+    for (const [a, b] of fronts) {
+      const L = Math.hypot(b[0] - a[0], b[1] - a[1]), d = [(b[0] - a[0]) / L, (b[1] - a[1]) / L];
+      for (let t = 3; t <= L - 3; t += Math.max(1, (L - 6) / Math.ceil((L - 6) / 5))) {
+        const x = a[0] + d[0] * t, y = a[1] + d[1] * t;
+        const hits = [1, -1].map(s => new THREE.Raycaster(new THREE.Vector3((o[0] + x) / 100, 2.85, (o[1] + y) / 100), new THREE.Vector3(-d[1] * s, 0, d[0] * s), 0, 0.1).intersectObjects(meshes, false)[0]).filter(Boolean);
+        const cm = hits.length ? Math.min(...hits.map(h => h.distance)) * 100 : null;
+        if (cm === null || cm < 1 - 0.01 || cm > 3 + 0.01) out.push(`${Math.round(x)},${Math.round(y)}: ${cm === null ? 'no wall within 10 cm' : cm.toFixed(1) + ' cm'}`);
+        if (L <= 6) break;
+      }
+    }
+    return out;
+  }, fronts);
+  assert(fronts.length > 10 && !bad.length, `${bad.length} rail points off 2 ± 1 cm: ${bad.slice(0, 12).join('; ')}`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}

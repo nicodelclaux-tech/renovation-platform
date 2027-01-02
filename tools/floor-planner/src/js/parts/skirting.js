@@ -25,12 +25,13 @@
       let x = 0, y = 0; for (let i = 0; i < p.length; i += 2) { x += p[i]; y += p[i + 1]; }
       return !F.areas.some(a => pointInPoly(x * 2 / p.length, y * 2 / p.length, a.p));
     }).map(p => ({ p, k: 'fixture' })));
+    // the rail borders living rooms only, and runs on behind the joinery cut out of them
     const indoor = (x, y, n) => {
-      for (const u of [3, 8, 14]) {
+      for (const u of rail ? [3, 8, 14, 30, 60] : [3, 8, 14]) {
         const px = x + n[0] * u, py = y + n[1] * u;
         if (inWall(px, py)) return false;
-        const a = rooms.find(a => pointInPoly(px, py, a.p));
-        if (a) return a.k !== 'outdoor';
+        const a = (rail ? F.areas : rooms).find(a => pointInPoly(px, py, a.p));
+        if (a) return rail ? a.k === 'living' : a.k !== 'outdoor';
       }
       return false;
     };
@@ -110,9 +111,11 @@
               const along = Math.abs(w.end.p[k] - p[k]), across = Math.abs(w.end.p[c] - p[c]);
               if (w.n[c] * sign > 0.9 && along <= 12 && across <= 8 && along + across < best) { near = w; best = along + across; }
             }
-            if (near) {
+            // (the rail keeps to 1–3 cm proud of the lintel it is on: past that its end is square)
+            const nd = near && (near.end.p[c] - a[c]) * sign + dep;
+            if (near && (dep === DEPTH || nd <= 3)) {
               p[k] = near.end.p[k];
-              return { p, m: n, d: Math.max(0.5, (near.end.p[c] - a[c]) * sign + dep) };
+              return { p, m: n, d: Math.max(dep === DEPTH ? 0.5 : 1, nd) };
             }
             // a side wall: its end is at (or a little short of) the sill face, and the corner is inner
             const side = atSillEnd && ends.find(w => Math.abs(w.n[k]) > 0.9 && w.n[k] * inward > 0 && (w.other.p[c] - w.end.p[c]) * sign > 0 &&
