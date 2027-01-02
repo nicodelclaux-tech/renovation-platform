@@ -279,10 +279,11 @@ export async function walkerMarker() {
   assert(m0.t.startsWith(`translate(${Math.round(s0.x * 10) / 10} ${Math.round(s0.y * 10) / 10})`), 'marker at the walker: ' + m0.t);
   await page.locator('#view3d').focus();
   await page.keyboard.down('ArrowLeft'); await page.keyboard.down('w'); await settle(page, 700); await page.keyboard.up('w'); await page.keyboard.up('ArrowLeft'); await settle(page, 400);
-  // read in one go (the turn may still be easing out)
+  // read in one go (the turn may still be easing out); the marker writes its angle as a number to
+  // 2 decimals, so -58.60° is "rotate(-58.6)"
   const [m1, s1] = await page.evaluate(() => [document.querySelector('#lyWalk .walker').getAttribute('transform'), { ...planner.v3.wp, yaw: planner.v3.yaw }]);
   assert(Math.hypot(s1.x - s0.x, s1.y - s0.y) > 5, 'walked');
-  assert.equal(m1, `translate(${Math.round(s1.x * 10) / 10} ${Math.round(s1.y * 10) / 10}) rotate(${(-s1.yaw * 180 / Math.PI).toFixed(2)})`, 'marker follows position and heading');
+  assert.equal(m1, `translate(${Math.round(s1.x * 10) / 10} ${Math.round(s1.y * 10) / 10}) rotate(${Number((-s1.yaw * 180 / Math.PI).toFixed(2))})`, 'marker follows position and heading');
   // drag the dot into the hall
   const hall = await page.evaluate(() => { const f = planner.state.view.floor, li = planner.plan[f].labels.findIndex(l => l.n === 'Hall'); return planner.v3.roomViewpoint(f, li); });
   const from = await planScreen(page, s1.x, s1.y), to = await planScreen(page, hall.x, hall.y);

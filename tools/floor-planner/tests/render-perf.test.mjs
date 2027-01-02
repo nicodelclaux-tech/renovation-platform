@@ -52,8 +52,12 @@ const buildingCalls = page => page.evaluate(() => {
   return calls;
 });
 
-// Measured: 39 building draw calls on the ground-floor overview before merging, 12 after.
-const BUILDING_CALLS_MAX = 16;
+// Measured: 39 building draw calls on the ground-floor overview before merging, 12 after. With the
+// 3D realism parts (windows, doors, skirting, ceilings, daylight): 13 in the overview and 18 walking.
+// The Ground fireplace's stone, insert and slate add three: 17 in the overview (14 before it), 18
+// walking from the start as tested here (the fireplace out of view). The overview bound is 19, the
+// measured 17 plus two; the walking bound is 18 plus about 30%. Both are well short of the unmerged 39.
+const BUILDING_CALLS_MAX = 19, WALK_CALLS_MAX = 23;
 
 // 1. The default ground-floor overview draws the building in a handful of calls; walls and floors are
 //    still there to pick (a click on the floor hits the floor mesh at floor level).
@@ -66,7 +70,7 @@ export async function buildingIsAFewDrawCalls() {
   // walking shows full-height walls, lintels and glazing: still a handful
   await page.click('#walkBtn'); await settle(page, 500);
   const walkCalls = await buildingCalls(page);
-  assert(walkCalls <= BUILDING_CALLS_MAX + 4, `walking: building draw calls ${walkCalls} ≤ ${BUILDING_CALLS_MAX + 4}`);
+  assert(walkCalls <= WALK_CALLS_MAX, `walking: building draw calls ${walkCalls} ≤ ${WALK_CALLS_MAX}`);
   // a downward ray through a room hits the merged floor at floor level
   const hit = await page.evaluate(() => {
     const V = planner.v3, f = planner.state.view.floor, L = planner.plan[f].labels.find(l => l.dims), o = planner.plan[f].origin;

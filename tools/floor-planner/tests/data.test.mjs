@@ -1,5 +1,15 @@
 // Loading, repair and persistence of stored projects.
-import { open, openCardMore, assert, STORE_KEY } from './helpers.mjs';
+import { open as openPage, openCardMore, assert, STORE_KEY } from './helpers.mjs';
+
+/* Every toast shown since the page started, in order. A toast is on screen for 2.6 s, and a load-time
+ * one is already about 1.5 s old by the time a test can look (the page boots, then open() and the
+ * test's own wait), so under load it could be gone before it was read. */
+const RECORD_TOASTS = () => {
+  window.__toasts = [];
+  new MutationObserver(ms => { for (const m of ms) for (const n of m.addedNodes) if (n.classList && n.classList.contains('toast')) window.__toasts.push(n.textContent); })
+    .observe(document, { childList: true, subtree: true });
+};
+const open = (o = {}) => openPage({ ...o, initScript: RECORD_TOASTS });
 
 const item = (id, extra = {}) => ({ id, ref: 'armchair', f: 1, x: 600, y: 600, w: 80, d: 85, h: 80, rot: 0, color: '#8a8f86', status: 'buy', price: '', link: '', notes: '', locked: false, ...extra });
 const project = (over = {}, layout = {}) => JSON.stringify({
@@ -7,7 +17,7 @@ const project = (over = {}, layout = {}) => JSON.stringify({
   layouts: [{ id: 'L1', name: 'Test layout', items: [item('i1'), item('i2', { x: 900 })], notes: [], measures: [], ...layout }],
   settings: { walls: { g: '#efebe4' }, floorFinish: 'oak' }, ...over,
 });
-const toasts = page => page.$$eval('#toasts .toast', ts => ts.map(t => t.textContent));
+const toasts = page => page.evaluate(() => window.__toasts);
 const stored = page => page.evaluate(k => localStorage.getItem(k), STORE_KEY);
 
 export async function damagedItemIsRepairedAndNameKept() {

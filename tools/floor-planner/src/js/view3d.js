@@ -179,6 +179,8 @@ function loop3d(t) {
     if (Math.abs(near - V3.camera.near) > 0.005) { V3.camera.near = near; V3.camera.updateProjectionMatrix(); V3.needRender = true; }
   }
   if (V3.moved) { moving = true; V3.moved = false; }
+  // lighting hooks (parts/daylight.js) run only while walking; true asks for a render
+  if (V3.walk) for (const h of LIGHTING_HOOKS) if (h.frame && h.frame(V3)) V3.needRender = true;
   // the selection card keeps clear of the plan's walker marker once the walker stops
   if (!moving && V3.wasMoving && V3.walk) placeCard();
   V3.wasMoving = moving;
@@ -196,6 +198,167 @@ function sync3d() { if (V3.dirtyBuild) buildBuilding(); if (V3.dirtyFurn) buildF
 /* Geometry is per mesh; materials are shared through the caches and disposed when those are cleared. */
 function disposeGroup(g) { g.traverse(o => { if (o.geometry) o.geometry.dispose(); }); g.clear(); }
 
+/* ---------- building parts: the seam the 3D realism lanes (src/js/parts/*.js) build on ----------
+ * BUILDING_PARTS   { name, build(ctx) → THREE.Object3D[] }, called by floorGroup after the walls and
+ *                  openings. Returned Meshes are merged by mergeByMaterial (so they need position,
+ *                  normal and uv attributes; use mat()/MATS materials); any other object (a light, a
+ *                  group) is added to the floor group unmerged.
+ *   ctx = { fi, F, cutaway, walking, export, light, wallH (m), wallMats, mat, toWorldXZ }
+ *         walking is V3.walk && !export; export is true only from exportScene.
+ * FURNITURE_OVERRIDES[shape]   replaces BUILD[shape] in pieceGroup, same signature (g, w, d, h, color, extra, it).
+ * LIGHTING_HOOKS   { name, frame?(V3) → bool }, called from loop3d only while walking; true → render. */
+const BUILDING_PARTS = [];
+const FURNITURE_OVERRIDES = {};
+const LIGHTING_HOOKS = [];
+/* The wall gaps of floor fi in world metres at floor level, classified by the door rule on the clear
+ * width (the larger of the gap's w and h, cm): a window is always 'window'; otherwise under 60 cm
+ * 'narrow', 60–100 cm 'door' (leaf and architraves), over 100 cm 'wide' (architraves only).
+ * { i: gap index, kind, x, z: centre, along: 'x' | 'z' (the opening's long side), width, depth (m), clear (cm) }.
+ * Pure; cached per floor (the plan never changes). */
+const OPENINGS = new Map();
+function openings(fi) {
+  if (OPENINGS.has(fi)) return OPENINGS.get(fi);
+  const out = PLAN[fi].gaps.map(([gx, gy, gw, gh, win], i) => {
+    const [x, z] = toWorldXZ(fi, gx + gw / 2, gy + gh / 2), clear = Math.max(gw, gh);
+    const kind = win ? 'window' : clear < 60 ? 'narrow' : clear <= 100 ? 'door' : 'wide';
+    return { i, kind, x, z, along: gw >= gh ? 'x' : 'z', width: clear / 100, depth: Math.min(gw, gh) / 100, clear };
+  });
+  OPENINGS.set(fi, out);
+  return out;
+}
+
+/* Optional per-floor scan data in plan-data.json (a floor without a key renders as before):
+ *   gapHeights    { "<gap index>": [sill cm, head cm] }: a gap's measured sill and head above the floor.
+ *   voidFixtures  [fixture index, …]: outlines that are voids (a lightwell): drawn in the plan, not in 3D.
+ *   glazedSpans   [{ x0, x1, y, depth, sill, head, mullions: [x…], fill: [x0, x1], replaces: [gap…] }]:
+ *                 a glazed screen (a French door and its side lights) across a wall hole, running along
+ *                 plan x on the line y (plan cm; depth the frame's depth): frame, mullions and glass
+ *                 from sill to head (cm), a threshold under it and a wall filling fill[0]…fill[1] from
+ *                 the head to the ceiling (and from the floor where the fill runs past the frame). The gaps
+ *                 it replaces draw nothing in 3D. 3D only: walking and the plan read F.gaps, so the walker
+ *                 passes through the span as before.
+ *   skirting      cm: the skirting board's height (default 12). Its presence also changes some cuts: a
+ *                 window's reveal has no board, and a face square to an opening that runs on past it is
+ *                 cut at the gap itself (parts/skirting.js).
+ *   pictureRail   cm: a 3 × 2 cm rail centred this high on the walls of the floor's living rooms (areas
+ *                 of kind 'living'), while walking, broken where an opening's head reaches it
+ *                 (parts/skirting.js).
+ *   dadoRail      cm: the same rail this high on the walls of 'hall' areas, while walking, broken at doors.
+ *   downstands    [[x1, y1, x2, y2, soffit cm]] (plan cm): a beam over that rectangle from its soffit to the
+ *                 ceiling, not in the cutaway (above its cut); the cornice runs along its faces. 3D only.
+ *   fireplaces    [{ fixture, w, h, insert: [w, h], hearth: [w, d] }] (cm): that fixture is drawn as a
+ *                 stone surround w wide (shelf top at h), insert and hearth (parts/fireplace.js); 3D only.
+ *                 A gap in the breast (its centre in the fixture) is its recess: no lintel, filled flush
+ *                 with the breast face up to the ceiling (fireplaceRecess).
+ *   bayWalls      [{ a: [x, y], b: [x, y], t, sill, head, inset }] (cm): a wall t thick on the line a → b
+ *                 (a bay's angled side), its window sill to head, inset (or [from a, from b]) from its ends.
+ *                 3D and walking only (bayWalls); the plan is unchanged.
+ * gapHeight(fi, i) → { sill, head } (m): the measured values, the head at least the sill + 0.3 and 0.3 m
+ * and at most 2 cm under the ceiling, the sill clamped to [0, head − 0.15]; without data, a window
+ * 0.85 / 2.1 m, anything else 0 / 2.1 m (the ceiling where that is lower). Lintels, sills, window frames
+ * and glass, door architraves and leaves and the daylight all follow it. Pure. */
+function gapHeight(fi, i) {
+  const F = PLAN[fi], ceil = F.ceil / 100, m = F.gapHeights && F.gapHeights[i];
+  if (!m) return { sill: F.gaps[i][4] ? 0.85 : 0, head: Math.min(2.1, ceil) };
+  const s = Math.max(0, m[0] / 100), head = Math.min(Math.max(m[1] / 100, s + 0.3, 0.3), ceil - 0.02);
+  return { sill: Math.max(0, Math.min(s, head - 0.15)), head };
+}
+/* Floor fi's glazed spans as openings in world metres (the shape of openings(fi), kind 'glazed', along
+ * 'x'), with sill and head (m, the head 2 cm under the ceiling at most), mullions and fill as offsets
+ * (m) along the span from its centre, and the gaps they replace. Pure; cached per floor. */
+const SPANS = new Map();
+function glazedSpans(fi) {
+  if (SPANS.has(fi)) return SPANS.get(fi);
+  const F = PLAN[fi], ceil = F.ceil / 100;
+  const out = (F.glazedSpans || []).map((g, k) => {
+    const cx = (g.x0 + g.x1) / 2, [x, z] = toWorldXZ(fi, cx, g.y), head = Math.min(g.head / 100, ceil - 0.02), fill = g.fill || [g.x0, g.x1];
+    return { i: 'span' + k, kind: 'glazed', x, z, along: 'x', width: (g.x1 - g.x0) / 100, depth: g.depth / 100, clear: g.x1 - g.x0,
+      sill: Math.max(0, Math.min(g.sill / 100, head - 0.15)), head, mullions: (g.mullions || []).map(m => (m - cx) / 100),
+      fill: fill.map(m => (m - cx) / 100), replaces: g.replaces || [] };
+  });
+  SPANS.set(fi, out);
+  return out;
+}
+/* Gap i of floor fi is replaced in 3D by a glazed span. */
+const gapReplaced = (fi, i) => glazedSpans(fi).some(s => s.replaces.includes(i));
+/* Floor fi's bay walls: wins, their windows (glazedSpans' shape, phi their rotation.y, s the room's side on
+ * local z, jamb the wall beside the window at b), and walls, F.walls plus each bay wall's pieces [[quad]]
+ * (plan cm) up to the window and from it (ring.win), which the walls, trim and cornice follow. Cached. */
+const BAYS = new Map();
+function bayWalls(fi) {
+  if (BAYS.has(fi)) return BAYS.get(fi);
+  const F = PLAN[fi], rings = [], wins = [];
+  (F.bayWalls || []).forEach((w, k) => {
+    const [ax, ay] = w.a, dx = w.b[0] - ax, dy = w.b[1] - ay, L = Math.hypot(dx, dy), h = w.t / 2, [i0, i1] = [].concat(w.inset, w.inset);
+    const at = (t, v) => [ax + (dx * t - dy * v) / L, ay + (dy * t + dx * v) / L], quad = (t0, t1) => [[...at(t0, -h), ...at(t1, -h), ...at(t1, h), ...at(t0, h)]];
+    const mid = (i0 + L - i1) / 2, [x, z] = toWorldXZ(fi, ...at(mid, 0)), head = Math.min(w.head / 100, F.ceil / 100 - 0.02);
+    const b = { i: 'bay' + k, x, z, width: (L - i0 - i1) / 100, depth: w.t / 100, sill: Math.max(0, Math.min(w.sill / 100, head - 0.15)), head, phi: Math.atan2(-dy, dx),
+      s: F.areas.some(a => a.k !== 'outdoor' && pointInPoly(...at(mid, 30), a.p)) ? 1 : -1, jamb: quad(L - i1, L)[0] };
+    rings.push(quad(0, i0), Object.assign(quad(i0, L), { win: b })); wins.push(b);
+  });
+  const out = { wins, walls: rings.length ? F.walls.concat(rings) : F.walls };
+  BAYS.set(fi, out);
+  return out;
+}
+const wallRings = fi => bayWalls(fi).walls;
+/* The frame of fireplace fixture p (a flat outline) on floor F: its long side is along the wall, the room
+ * where an area is, the back the wall face (marched to from its front in 1 cm steps at both ends, then
+ * bisected to the face; else its far side). k the axis along, c across, s the sign out into the room;
+ * P(t, u) → plan [x, y], t cm along from its centre and u cm out from the back. Pure. */
+function fireplaceFrame(F, p) {
+  const xs = p.filter((_, i) => !(i % 2)), ys = p.filter((_, i) => i % 2), lo = [Math.min(...xs), Math.min(...ys)], hi = [Math.max(...xs), Math.max(...ys)];
+  const k = hi[0] - lo[0] >= hi[1] - lo[1] ? 0 : 1, c = 1 - k, mid = (lo[k] + hi[k]) / 2, at = (a, b) => { const q = []; q[k] = a; q[c] = b; return q; };
+  const inWall = q => F.walls.some(g => g.filter(r => pointInPoly(...q, r)).length % 2);
+  const s = [5, 10, 20].some(d => F.areas.some(a => a.k !== 'outdoor' && pointInPoly(...at(mid, hi[c] + d), a.p))) ? 1 : -1;
+  const front = s > 0 ? hi[c] : lo[c], far = s > 0 ? lo[c] : hi[c];
+  let back = far;
+  for (const e of [lo[k] + 3, hi[k] - 3]) for (let v = front; (v - far) * s >= 0; v -= s) {
+    if (!inWall(at(e, v))) continue;
+    let a = v, b = v + s;   // a in the wall, b in front of it
+    if (v !== front) for (let n = 0; n < 24; n++) { const m = (a + b) / 2; if (inWall(at(e, m))) a = m; else b = m; }
+    const face = v === front ? v : (a + b) / 2;
+    if ((face - back) * s > 0) back = face;
+    break;
+  }
+  return { k, c, mid, s, back, far: (far - back) * s, inWall, at, P: (t, u) => at(mid + t, back + s * u) };
+}
+/* Gap i of floor fi when it is the breast recess a fireplace fills (its centre in the fixture): the fill's
+ * rectangle [x, y, w, h] plan cm, flush with the breast face, back to the insert's back (5 cm behind the
+ * fixture or the gap, whichever is deeper) and along the face out to the wall either side (the tracing
+ * leaves a slot of up to a few cm). Null for any other gap. floorGroup builds no lintel over it; the
+ * fireplace part fills it, and the cornice and trim take it for the wall. Pure; cached per floor. */
+const RECESSES = new Map();
+function fireplaceRecess(fi, i) {
+  if (!RECESSES.has(fi)) {
+    const F = PLAN[fi], out = new Map();
+    for (const d of F.fireplaces || []) {
+      const p = F.fixtures[d.fixture];
+      if (!p) continue;
+      const fr = fireplaceFrame(F, p), { k, c, s } = fr;
+      F.gaps.forEach(([gx, gy, gw, gh], gi) => {
+        if (!pointInPoly(gx + gw / 2, gy + gh / 2, p)) return;
+        const L = [gx, gy], H = [gx + gw, gy + gh], u0 = Math.min(Math.min(0, fr.far) - 5, ...[L, H].map(q => (q[c] - fr.back) * s));
+        const lo = [], hi = [];
+        lo[c] = Math.min(fr.back, fr.back + s * u0); hi[c] = Math.max(fr.back, fr.back + s * u0);
+        // along the face, just behind it (the wall's end may slant away from the face), out to the wall
+        // (half-cm steps, then bisected)
+        const behind = fr.back - s * 0.02;
+        for (const [q, end, dir] of [[lo, L[k], -1], [hi, H[k], 1]]) {
+          let t = end, n = 0;
+          while (n < 10 && !fr.inWall(fr.at(t + dir * 0.5, behind))) { t += dir * 0.5; n++; }
+          if (n === 10) { q[k] = end; continue; }
+          let a = t + dir * 0.5, b = t;   // a in the wall, b not
+          for (let j = 0; j < 24; j++) { const m = (a + b) / 2; if (fr.inWall(fr.at(m, behind))) a = m; else b = m; }
+          q[k] = (a + b) / 2;
+        }
+        out.set(gi, [lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]]);
+      });
+    }
+    RECESSES.set(fi, out);
+  }
+  return RECESSES.get(fi).get(i) || null;
+}
+
 /* ---------- building ---------- */
 function buildBuilding() {
   V3.dirtyBuild = false;
@@ -208,9 +371,10 @@ function buildBuilding() {
   V3.renderer.shadowMap.needsUpdate = true; V3.walked = 0;
   V3.needRender = true;
 }
-/* One floor's slab, finishes, joinery, walls and openings, at floor level 0, merged into one mesh per
- * material (see mergeByMaterial). `light` ignores the UI theme (exports always use the light palette). */
-function floorGroup(fi, cutaway, light) {
+/* One floor's slab, finishes, joinery, walls, openings and building parts, at floor level 0, merged into
+ * one mesh per material (see mergeByMaterial). `light` ignores the UI theme (exports always use the light
+ * palette); `exporting` is set by exportScene only. */
+function floorGroup(fi, cutaway, light, exporting = false) {
   const FM = floorMats();
   const F = PLAN[fi], grp = new THREE.Group();
   const wallH = cutaway ? 1.1 : F.ceil / 100;
@@ -226,7 +390,9 @@ function floorGroup(fi, cutaway, light) {
     m.rotation.x = -Math.PI / 2; m.position.y = 0.001; m.receiveShadow = true; grp.add(m);
   }
   // joinery: height depends on the room it sits in
-  for (const p of F.fixtures) {
+  const skip = (F.voidFixtures || []).concat((F.fireplaces || []).map(f => f.fixture));
+  for (const [k, p] of F.fixtures.entries()) {
+    if (skip.includes(k)) continue;
     let cx = 0, cy = 0; for (let i = 0; i < p.length; i += 2) { cx += p[i]; cy += p[i + 1]; } cx /= p.length / 2; cy /= p.length / 2;
     const area = F.areas.find(a => pointInPoly(cx, cy, a.p));
     const kind = area ? area.k : 'hall';
@@ -237,23 +403,46 @@ function floorGroup(fi, cutaway, light) {
   }
   // walls: warm light faces, the cut top in the plan's wall ink
   const wallMats = [mat(!light && isDark() ? '#4a4038' : '#2f2924', { roughness: 0.9 }), mat('#efebe4', { roughness: 0.92 })];
-  for (const g of F.walls) {
-    const sh = new THREE.Shape(shapeFrom(g[0], fi));
+  for (const g of wallRings(fi)) {
+    const sh = new THREE.Shape(shapeFrom(g[0], fi)), b = g.win;
     for (const hole of g.slice(1)) sh.holes.push(new THREE.Path(shapeFrom(hole, fi)));
-    const m = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: wallH, bevelEnabled: false }), wallMats);
-    m.rotation.x = -Math.PI / 2; m.castShadow = m.receiveShadow = true; grp.add(m);
+    const wall = (y, h, ms = wallMats[1], s = sh) => { if (h < 0.005) return; const m = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false }), ms); m.rotation.x = -Math.PI / 2; m.position.y = y; m.castShadow = m.receiveShadow = true; grp.add(m); };
+    // a bay window's piece: under its sill, its jamb at b (its top the cut's ink in the cutaway), over its head
+    if (!b) wall(0, wallH, wallMats);
+    else { wall(0, Math.min(b.sill, wallH)); wall(b.sill, Math.min(b.head, wallH) - b.sill, wallMats, new THREE.Shape(shapeFrom(b.jamb, fi))); if (!cutaway) wall(b.head, F.ceil / 100 - b.head); }
   }
-  // lintels, sills and glazing in wall openings
-  for (const [gx, gy, gw, gh, win] of F.gaps) {
+  // lintels and sills in wall openings (the windows part adds the frames and glass)
+  F.gaps.forEach(([gx, gy, gw, gh, win], i) => {
+    if (gapReplaced(fi, i)) return;
     const [cx, cz] = toWorldXZ(fi, gx + gw / 2, gy + gh / 2);
-    const W = gw / 100, D = gh / 100;
-    if (!cutaway && F.ceil / 100 > 2.15) { const l = new THREE.Mesh(new THREE.BoxGeometry(W, F.ceil / 100 - 2.1, D), wallMats[1]); l.position.set(cx, 2.1 + (F.ceil / 100 - 2.1) / 2, cz); l.castShadow = true; grp.add(l); }
-    if (win) {
-      const sill = new THREE.Mesh(new THREE.BoxGeometry(W, 0.85, D), wallMats[1]); sill.position.set(cx, 0.425, cz); grp.add(sill);
-      if (!cutaway) { const thin = W < D ? [0.02, D] : [W, 0.02]; const gl = new THREE.Mesh(new THREE.BoxGeometry(thin[0], 1.25, thin[1]), mat('#a9cbe0', { transparent: true, opacity: 0.32, roughness: 0.05, metalness: 0.1 })); gl.position.set(cx, 0.85 + 0.625, cz); grp.add(gl); }
+    const W = gw / 100, D = gh / 100, { sill: s, head } = gapHeight(fi, i), top = F.ceil / 100;
+    // (none where the opening reaches the ceiling, nor over a breast recess the fireplace fills)
+    if (!cutaway && top > head + 0.05 && !fireplaceRecess(fi, i)) { const l = new THREE.Mesh(new THREE.BoxGeometry(W, top - head, D), wallMats[1]); l.position.set(cx, head + (top - head) / 2, cz); l.castShadow = true; grp.add(l); }
+    if (win && s > 0) {
+      const sh = Math.min(s, wallH), sill = new THREE.Mesh(new THREE.BoxGeometry(W, sh, D), wallMats[1]); sill.position.set(cx, sh / 2, cz); grp.add(sill);
     }
+  });
+  // glazed spans: the wall filling the hole over the head, and the threshold (the windows part adds the glazing)
+  for (const o of glazedSpans(fi)) {
+    const top = F.ceil / 100, D = o.depth, [u0, u1] = o.fill;
+    if (!cutaway && top > o.head + 0.005) { const l = new THREE.Mesh(new THREE.BoxGeometry(u1 - u0, top - o.head, D), wallMats[1]); l.position.set(o.x + (u0 + u1) / 2, (o.head + top) / 2, o.z); l.castShadow = true; grp.add(l); }
+    if (o.sill > 0) { const sh = Math.min(o.sill, wallH), t = new THREE.Mesh(new THREE.BoxGeometry(o.width, sh, D), wallMats[1]); t.position.set(o.x, sh / 2, o.z); grp.add(t); }
+    // the fill past the frame's ends (the reveal between frame and wall) is wall from the floor up
+    const hw = o.width / 2, below = cutaway ? wallH : o.head;
+    for (const [a0, a1] of [[u0, -hw], [hw, u1]]) if (a1 - a0 > 0.005) { const j = new THREE.Mesh(new THREE.BoxGeometry(a1 - a0, below, D), wallMats[1]); j.position.set(o.x + (a0 + a1) / 2, below / 2, o.z); j.castShadow = true; grp.add(j); }
   }
-  return mergeByMaterial(grp);
+  // downstands: a beam from its soffit to the ceiling
+  if (!cutaway) for (const [x, y, u, v, s] of F.downstands || []) {
+    const top = F.ceil / 100, [cx, cz] = toWorldXZ(fi, (x + u) / 2, (y + v) / 2), d = new THREE.Mesh(new THREE.BoxGeometry((u - x) / 100, top - s / 100, (v - y) / 100), wallMats[1]);
+    d.position.set(cx, (top + s / 100) / 2, cz); d.castShadow = true; grp.add(d);
+  }
+  // building parts: meshes merge with the rest, anything else (lights) is kept as it is
+  const ctx = { fi, F, cutaway: !!cutaway, walking: V3.walk && !exporting, export: !!exporting, light: !!light, wallH, wallMats, mat, toWorldXZ };
+  const loose = [];
+  for (const part of BUILDING_PARTS) for (const o of part.build(ctx) || []) { if (o.isMesh) grp.add(o); else loose.push(o); }
+  const out = mergeByMaterial(grp);
+  for (const o of loose) out.add(o);
+  return out;
 }
 /* The building is static, so a floor's meshes become one mesh per material and shadow setting: a
  * handful of draw calls instead of one or two per wall, area and fixture. Each mesh's transform is
@@ -425,7 +614,7 @@ const BUILD = {
     B(g, w - 0.02, 0.06, d * 0.62, shade(c, 0.1), 0, fh + mh + 0.02, d / 2 - d * 0.31 - 0.04);
   },
   bunk(g, w, d, h, c) {
-    for (const y of [0, 1.0]) { const s = new THREE.Group(); BUILD.bed(s, w, d, 0.3, c); s.position.y = y; g.add(s); }
+    for (const y of [0, 1.0]) { const s = new THREE.Group(); (FURNITURE_OVERRIDES.bed || BUILD.bed)(s, w, d, 0.3, c); s.position.y = y; g.add(s); }
     for (const sx of [-1, 1]) for (const sz of [-1, 1]) B(g, 0.05, h, 0.05, dk(c), sx * (w / 2 - 0.025), h / 2, sz * (d / 2 - 0.025));
     for (let i = 1; i < 5; i++) B(g, 0.03, 0.03, 0.3, dk(c), -w / 2 - 0.02, i * 0.25, d / 2 - 0.25, { ry: Math.PI / 2 });
   },
@@ -547,7 +736,7 @@ function pieceBox(g, box = new THREE.Box3()) {
  * version of their colour). `contact` adds the contact shadow (on screen; not in the GLB). */
 function pieceGroup(it, y0, contact = true) {
   const D = def(it.ref), g = new THREE.Group(), rug = isRug(it);
-  (BUILD[D.shape] || BUILD.cabinet)(g, it.w / 100, it.d / 100, (it.h || D.h) / 100, rug ? muted3d(D.color) : tone3d(D.color), D.extra, it);
+  (FURNITURE_OVERRIDES[D.shape] || BUILD[D.shape] || BUILD.cabinet)(g, it.w / 100, it.d / 100, (it.h || D.h) / 100, rug ? muted3d(D.color) : tone3d(D.color), D.extra, it);
   if (contact && !rug && D.shape !== 'zone') contactShadow(g, it.w / 100, it.d / 100);
   const [X, Z] = toWorldXZ(it.f, it.x, it.y);
   g.position.set(X, y0 + (isRug(it) ? 0.001 : 0.003), Z);
@@ -892,7 +1081,7 @@ function exportScene() {
   const root = new THREE.Group(); root.name = 'House';
   PLAN.forEach((F, fi) => {
     const fl = new THREE.Group(); fl.name = F.name + ' floor'; fl.position.y = ELEV[fi];
-    const b = floorGroup(fi, false, true); b.name = 'Building'; fl.add(b);
+    const b = floorGroup(fi, false, true, true); b.name = 'Building'; fl.add(b);
     const fu = new THREE.Group(); fu.name = 'Furniture';
     for (const it of layout().items) if (it.f === fi) fu.add(pieceGroup(it, 0, false));
     fl.add(fu); root.add(fl);
@@ -902,4 +1091,5 @@ function exportScene() {
 function disposeExport(root) { disposeGroup(root); }
 
 // handles for automated checks
-Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RUG_TEX.size, roomViewpoint, roomList, walkable, floorWalk, walkRoute, nearestStand, openStart, placeWalker, WALK, cell, tone3d, neutral3d, muted3d, EYE, floorElev, isRug });
+Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RUG_TEX.size, roomViewpoint, roomList, walkable, floorWalk, walkRoute, nearestStand, openStart, placeWalker, WALK, cell, tone3d, neutral3d, muted3d, EYE, floorElev, isRug,
+  openings, gapHeight, glazedSpans, gapReplaced, bayWalls, wallRings, fireplaceRecess, parts: BUILDING_PARTS, furnitureOverrides: FURNITURE_OVERRIDES, lightingHooks: LIGHTING_HOOKS });
