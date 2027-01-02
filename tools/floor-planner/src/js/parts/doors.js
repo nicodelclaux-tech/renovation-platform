@@ -4,13 +4,14 @@
  * 'narrow' ones nothing. Leaves are visual only: walking collision stays computed from the plan
  * (walk.js), and the leaf stands just outside the opening, against the wall face, so it never sits
  * in the doorway, nor within a walker's radius of a "go to room" glide (with nowhere clear, no leaf).
- * In cutaway there are no leaves and the architraves stop at the cut (1.1 m).
+ * In cutaway there are no leaves and the architraves stop at the cut (1.1 m). The architrave head sits
+ * at the opening's head (gapHeight) and the leaf is 10 cm under it (2.0 m at the 2.1 m default, 2.4 m at most).
  * Architraves sit on the rastered wall's real face, which can be further out than the gap's depth.
  * Each mesh carries userData.door = { i: gap index, role: 'leaf' | 'architrave', piece: 'jamb' | 'head' | 'return',
  * face, e } (merging drops it; it is there for the checks, which call build() directly). */
 {
   const LEAF_T = 0.04, LEAF_H = 2.0, LEAF_GAP = 0.01, OPEN = 85 * Math.PI / 180;
-  const ARCH_W = 0.07, ARCH_T = 0.02, HEAD = 2.1, FACE_MAX = 25;
+  const ARCH_W = 0.07, ARCH_T = 0.02, FACE_MAX = 25, LEAF_MAX = 2.4;
   const isFloor = c => c === 1 || c === 2;
 
   /* An opening's axes in plan cm: centre (cx, cy), u along the opening, n across the wall. */
@@ -106,7 +107,8 @@
   };
 
   const architraves = (ctx, f, o) => {
-    const out = [], lintel = ctx.F.ceil / 100 > 2.15;
+    // the opening's head (gapHeight: 2.1 m unless measured); floorGroup puts a lintel over it when there is room
+    const HEAD = gapHeight(ctx.fi, o.i).head, out = [], lintel = ctx.F.ceil / 100 > HEAD + 0.05;
     // jambs run up past the head to its top; cut at the cutaway height, or at the ceiling without a lintel
     const top = Math.min(lintel ? HEAD + ARCH_W : ctx.wallH, ctx.wallH);
     for (const face of [1, -1]) {
@@ -121,7 +123,7 @@
       // the head spans the jambs drawn (or the opening's edge where one is missing)
       if (!jambs.length || !lintel || ctx.cutaway || HEAD + ARCH_W > ctx.wallH) continue;
       const end = e => jambs.some(j => j.e === e) ? e * (f.hw + ARCH_W * 100) : e * f.hw;
-      out.push(...head(ctx, f, o, face, end(-1), end(1)));
+      out.push(...head(ctx, f, o, face, end(-1), end(1), HEAD));
     }
     return out;
   };
@@ -131,7 +133,7 @@
    * (split exactly at ±hw) the lintel's face, which is the gap's half-depth unless the rastered wall is
    * thicker. Nothing over a crossing wall (no face within FACE_MAX). Pieces under 3 cm join their
    * neighbour, and a step of more than 2 cm between two pieces gets a return across it. */
-  const head = (ctx, f, o, face, a0, a1) => {
+  const head = (ctx, f, o, face, a0, a1, HEAD) => {
     const faceUnder = mid => {
       const w = cell(ctx.fi, ...at(f, mid, 0)) === 4 ? faceAcross(ctx.fi, f, mid, face) : f.hd;
       return Math.abs(mid) <= f.hw ? Math.max(f.hd, w ?? f.hd) : w;
@@ -174,7 +176,9 @@
     // X towards -Z, so the turn is negated when u is world X (n is +Z) and kept when u is world Z (n is +X)
     const ca = lp.h0[0] + lp.du * lp.L / 2 + lp.pu * lp.t / 2, cb = lp.h0[1] + lp.dn * lp.L / 2 + lp.pn * lp.t / 2;
     const ang = Math.atan2(lp.dn, lp.du), yaw = f.u[0] ? -ang : ang;
-    const height = Math.min(LEAF_H, ctx.wallH - LEAF_GAP - 0.02);
+    // 10 cm under the opening's head, up to 2.4 m; never under today's 2.0 m where the head is 2.1 m or more
+    const top = gapHeight(ctx.fi, o.i).head, fit = Math.min(top - 0.1, LEAF_MAX);
+    const height = Math.min(top >= 2.1 ? Math.max(LEAF_H, fit) : fit, ctx.wallH - LEAF_GAP - 0.02);
     const material = ctx.mat('#e2dcd1', { roughness: 0.55, name: 'Door leaf' });
     return [box(ctx, f, ca, cb, LEAF_GAP, LEAF_GAP + height, o.width, LEAF_T, material, { i: o.i, role: 'leaf', e, s }, yaw)];
   };

@@ -227,6 +227,20 @@ function openings(fi) {
   return out;
 }
 
+/* Optional per-floor scan data in plan-data.json (a floor without a key renders as before):
+ *   gapHeights    { "<gap index>": [sill cm, head cm] }: a gap's measured sill and head above the floor.
+ *   voidFixtures  [fixture index, …]: outlines that are voids (a lightwell): drawn in the plan, not in 3D.
+ * gapHeight(fi, i) → { sill, head } (m): the measured values, the head clamped to 2 cm under the ceiling
+ * and the sill to 0…15 cm under the head; without data, a window 0.85 / 2.1 m, anything else 0 / 2.1 m
+ * (the ceiling where that is lower). Lintels, sills, window frames and glass, door architraves and leaves
+ * and the daylight all follow it. Pure. */
+function gapHeight(fi, i) {
+  const F = PLAN[fi], ceil = F.ceil / 100, m = F.gapHeights && F.gapHeights[i];
+  if (!m) return { sill: F.gaps[i][4] ? 0.85 : 0, head: Math.min(2.1, ceil) };
+  const head = Math.min(m[1] / 100, ceil - 0.02);
+  return { sill: Math.max(0, Math.min(m[0] / 100, head - 0.15)), head };
+}
+
 /* ---------- building ---------- */
 function buildBuilding() {
   V3.dirtyBuild = false;
@@ -258,7 +272,9 @@ function floorGroup(fi, cutaway, light, exporting = false) {
     m.rotation.x = -Math.PI / 2; m.position.y = 0.001; m.receiveShadow = true; grp.add(m);
   }
   // joinery: height depends on the room it sits in
-  for (const p of F.fixtures) {
+  const voids = F.voidFixtures || [];
+  for (const [k, p] of F.fixtures.entries()) {
+    if (voids.includes(k)) continue;
     let cx = 0, cy = 0; for (let i = 0; i < p.length; i += 2) { cx += p[i]; cy += p[i + 1]; } cx /= p.length / 2; cy /= p.length / 2;
     const area = F.areas.find(a => pointInPoly(cx, cy, a.p));
     const kind = area ? area.k : 'hall';
@@ -276,14 +292,14 @@ function floorGroup(fi, cutaway, light, exporting = false) {
     m.rotation.x = -Math.PI / 2; m.castShadow = m.receiveShadow = true; grp.add(m);
   }
   // lintels and sills in wall openings (the windows part adds the frames and glass)
-  for (const [gx, gy, gw, gh, win] of F.gaps) {
+  F.gaps.forEach(([gx, gy, gw, gh, win], i) => {
     const [cx, cz] = toWorldXZ(fi, gx + gw / 2, gy + gh / 2);
-    const W = gw / 100, D = gh / 100;
-    if (!cutaway && F.ceil / 100 > 2.15) { const l = new THREE.Mesh(new THREE.BoxGeometry(W, F.ceil / 100 - 2.1, D), wallMats[1]); l.position.set(cx, 2.1 + (F.ceil / 100 - 2.1) / 2, cz); l.castShadow = true; grp.add(l); }
-    if (win) {
-      const sill = new THREE.Mesh(new THREE.BoxGeometry(W, 0.85, D), wallMats[1]); sill.position.set(cx, 0.425, cz); grp.add(sill);
+    const W = gw / 100, D = gh / 100, { sill: s, head } = gapHeight(fi, i), top = F.ceil / 100;
+    if (!cutaway && top > head + 0.05) { const l = new THREE.Mesh(new THREE.BoxGeometry(W, top - head, D), wallMats[1]); l.position.set(cx, head + (top - head) / 2, cz); l.castShadow = true; grp.add(l); }
+    if (win && s > 0) {
+      const sh = Math.min(s, wallH), sill = new THREE.Mesh(new THREE.BoxGeometry(W, sh, D), wallMats[1]); sill.position.set(cx, sh / 2, cz); grp.add(sill);
     }
-  }
+  });
   // building parts: meshes merge with the rest, anything else (lights) is kept as it is
   const ctx = { fi, F, cutaway: !!cutaway, walking: V3.walk && !exporting, export: !!exporting, light: !!light, wallH, wallMats, mat, toWorldXZ };
   const loose = [];
@@ -940,4 +956,4 @@ function disposeExport(root) { disposeGroup(root); }
 
 // handles for automated checks
 Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RUG_TEX.size, roomViewpoint, roomList, walkable, floorWalk, walkRoute, nearestStand, openStart, placeWalker, WALK, cell, tone3d, neutral3d, muted3d, EYE, floorElev, isRug,
-  openings, parts: BUILDING_PARTS, furnitureOverrides: FURNITURE_OVERRIDES, lightingHooks: LIGHTING_HOOKS });
+  openings, gapHeight, parts: BUILDING_PARTS, furnitureOverrides: FURNITURE_OVERRIDES, lightingHooks: LIGHTING_HOOKS });

@@ -1,7 +1,7 @@
 // Windows (3D realism plan, Task 2): every window opening gets a painted frame (5 cm) with glazing
 // bars (2.5 cm), glass set back toward the outside of the wall, and a window board inside at the
-// 0.85 m sill. The windows part owns the glass (floorGroup no longer draws a flat pane); in the
-// cutaway there is no glass and the frames stop at the 1.1 m cut. windowInfo(fi) gives the daylight
+// sill (0.85 m, or the floor's measured gapHeights). The windows part owns the glass (floorGroup no
+// longer draws a flat pane); in the cutaway there is no glass and the frames stop at the 1.1 m cut. windowInfo(fi) gives the daylight
 // lane each glass rectangle and its into-the-room normal.
 import { open, assert } from './helpers.mjs';
 
@@ -105,11 +105,12 @@ export async function glassRecessed() {
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
-// 3. A window board projects 2–6 cm into the room at the 0.85 m sill.
+// 3. A window board projects 2–6 cm into the room at the window's sill (gapHeight: 0.85 m unless measured).
 export async function windowBoard() {
   const { page, errors } = await withCtx();
   const { res, ops } = await partOutput(page, false);
   const info = await page.evaluate(() => planner.v3.windowInfo(1));
+  const sills = await page.evaluate(() => planner.plan[1].gaps.map((_, i) => planner.v3.gapHeight(1, i).sill));
   for (const o of ops) {
     const b = res.find(r => r.op === o.i && r.role === 'board');
     assert(b, `window ${o.i} has a board`);
@@ -118,7 +119,8 @@ export async function windowBoard() {
     // the board's furthest reach into the room, past the room face of the wall
     const reach = (nx ? (nx > 0 ? b.max[0] - o.x : o.x - b.min[0]) : (nz > 0 ? b.max[2] - o.z : o.z - b.min[2])) - o.depth / 2;
     assert(reach >= 0.02 - 1e-6 && reach <= 0.06 + 1e-6, `window ${o.i}: board projects ${(reach * 100).toFixed(1)} cm`);
-    assert(b.max[1] >= 0.84 && b.max[1] <= 0.88, `window ${o.i}: board top at the sill (${b.max[1].toFixed(3)} m)`);
+    const sill = sills[o.i];
+    assert(b.max[1] >= sill - 0.01 && b.max[1] <= sill + 0.03, `window ${o.i}: board top at the ${sill} m sill (${b.max[1].toFixed(3)} m)`);
   }
   assert.equal(errors.join('\n'), '', 'page errors');
 }
@@ -148,23 +150,24 @@ export async function cutawayWindows() {
 export async function windowInfoMatches() {
   const { page, errors } = await open();
   const r = await page.evaluate(() => {
-    const V = planner.v3, F = planner.plan[1], info = V.windowInfo(1), ops = V.openings(1).filter(o => o.kind === 'window');
+    const V = planner.v3, F = planner.plan[1], info = V.windowInfo(1), ops = V.openings(1).filter(o => o.kind === 'window'), hs = ops.map(o => V.gapHeight(1, o.i));
     const pip = (x, y, p) => { let c = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) { const xi = p[i], yi = p[i + 1], xj = p[j], yj = p[j + 1]; if ((yi > y) !== (yj > y) && x < (xj - xi) * (y - yi) / (yj - yi) + xi) c = !c; } return c; };
     const kindAt = (wx, wz) => { const x = wx * 100 - F.origin[0], y = wz * 100 - F.origin[1]; const a = F.areas.find(a => pip(x, y, a.p)); return a ? a.k : null; };
     return {
       n: info.length, ops: ops.length, same: V.windowInfo(1) === info,
-      each: info.map(w => {
+      each: info.map((w, k) => {
         // 30 cm into the room, sampled across the glass width
         const t = [-w.normal[1], w.normal[0]], kinds = [];
         for (let s = -0.4; s <= 0.4001; s += 0.2) kinds.push(kindAt(w.x + w.normal[0] * 0.3 + t[0] * s * w.width, w.z + w.normal[1] * 0.3 + t[1] * s * w.width));
-        return { w, kinds };
+        return { w, kinds, h: hs[k] };
       }),
     };
   });
   assert.equal(r.n, r.ops, 'one windowInfo entry per window opening');
-  for (const { w, kinds } of r.each) {
+  for (const { w, kinds, h } of r.each) {
     assert(Math.abs(Math.hypot(...w.normal) - 1) < 1e-9 && (w.normal[0] === 0 || w.normal[1] === 0), 'unit, axis-aligned normal: ' + JSON.stringify(w.normal));
-    assert(w.y1 > w.y0 && w.y0 >= 0.85 && w.y1 <= 2.1 + 1e-9 && w.width > 0, 'glass rectangle: ' + JSON.stringify(w));
+    // the glass sits inside its opening's sill and head
+    assert(w.y1 > w.y0 && w.y0 >= h.sill && w.y1 <= h.head + 1e-9 && w.width > 0, 'glass rectangle: ' + JSON.stringify(w));
     assert(kinds.some(k => k && k !== 'outdoor'), `normal ${w.normal} points into an indoor area: ${kinds}`);
   }
   // the wide window's room is on its −z side, the terrace window's on its +z side

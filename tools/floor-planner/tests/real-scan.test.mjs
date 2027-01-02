@@ -1,0 +1,145 @@
+// Ground floor from the Polycam scan (Task 1): measured opening heights and the lightwell void.
+// gapHeight(fi, i) gives each gap's sill and head (m), from the floor's optional gapHeights
+// ({ "<gap index>": [sill cm, head cm] }) or today's defaults (windows 0.85 / 2.1, others 0 / 2.1), the
+// head clamped to 2 cm under the ceiling and the sill below the head. Lintels, sills, window frames and
+// glass, door architraves and leaves and daylight follow it. voidFixtures are left out of the 3D only.
+import { open, assert } from './helpers.mjs';
+
+/* In the page: every Building mesh of floor fi in the export scene (walls full height, at floor level
+ * 0), for `fn(meshes, F)`; the export is disposed afterwards. */
+const withBuilding = (page, fi, fn, arg) => page.evaluate(([fi, src, arg]) => {
+  const V = planner.v3, root = V.exportScene(), fl = root.children[fi], b = fl.getObjectByName('Building');
+  fl.position.y = 0; root.updateMatrixWorld(true);
+  const meshes = []; b.traverse(o => { if (o.isMesh) meshes.push(o); });
+  try { return new Function('return ' + src)()(meshes, planner.plan[fi], arg); }
+  finally { V.disposeExport(root); }
+}, [fi, fn.toString(), arg]);
+
+// 1. Every gap on the floors with no scan data (0, 2, 3, 4) has today's heights.
+export async function gapHeightDefaults() {
+  const { page, errors } = await open();
+  const bad = await page.evaluate(() => {
+    const V = planner.v3, out = [];
+    if (typeof V.gapHeight !== 'function') return ['gapHeight is not exposed'];
+    for (const fi of [0, 2, 3, 4]) {
+      const F = planner.plan[fi], head = Math.min(2.1, F.ceil / 100);
+      if (F.gapHeights) out.push(`floor ${fi} has gapHeights`);
+      F.gaps.forEach((g, i) => {
+        const h = V.gapHeight(fi, i), want = { sill: g[4] ? 0.85 : 0, head };
+        if (JSON.stringify(h) !== JSON.stringify(want)) out.push(`floor ${fi} gap ${i}: ${JSON.stringify(h)}`);
+      });
+    }
+    return out;
+  });
+  assert.equal(bad.join('; '), '', 'default heights');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 1b. Data out of range is clamped: a head above the ceiling to 2 cm under it, a sill above the head
+//     below the head; neither crashes the build.
+export async function gapHeightClamps() {
+  const { page, errors } = await open();
+  const r = await page.evaluate(() => {
+    const V = planner.v3, F = planner.plan[1], saved = F.gapHeights;
+    F.gapHeights = Object.assign({}, saved, { 8: [400, 500], 5: [250, 200] });
+    try { return { a: V.gapHeight(1, 8), b: V.gapHeight(1, 5) }; }
+    finally { F.gapHeights = saved; }
+  });
+  assert(r.a && Math.abs(r.a.head - 3.28) < 1e-9 && r.a.sill < r.a.head, 'head clamped under the ceiling: ' + JSON.stringify(r.a));
+  assert(r.b && r.b.head === 2 && r.b.sill < r.b.head && r.b.sill >= 0, 'sill under the head: ' + JSON.stringify(r.b));
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 2. The bay's centre window runs from 55 cm to 3.0 m, and its glass with it.
+export async function bayWindowIsTall() {
+  const { page, errors } = await open();
+  const r = await page.evaluate(() => {
+    const V = planner.v3; if (typeof V.gapHeight !== 'function') return null;
+    const k = V.openings(1).filter(o => o.kind === 'window').findIndex(o => o.i === 8);
+    return { h: V.gapHeight(1, 8), w: V.windowInfo(1)[k] };
+  });
+  assert(r, 'gapHeight is exposed');
+  assert.equal(JSON.stringify(r.h), JSON.stringify({ sill: 0.55, head: 3 }), 'gap 8 heights');
+  assert(r.w.y1 >= 2.9 && r.w.y0 <= 0.65, 'bay glass from ' + r.w.y0 + ' to ' + r.w.y1);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 3. A ray up through each measured gap meets the lintel's underside at the measured head (2 cm);
+//    where the head is at the ceiling there is no lintel below it.
+export async function lintelFollowsHead() {
+  const { page, errors } = await open();
+  const ok = await page.evaluate(() => typeof planner.v3.gapHeight === 'function' && !!planner.plan[1].gapHeights);
+  assert(ok, 'gapHeight and Ground gapHeights exist');
+  const rays = await page.evaluate(() => {
+    const V = planner.v3, F = planner.plan[1], wins = V.openings(1).filter(o => o.kind === 'window'), info = V.windowInfo(1);
+    return Object.keys(F.gapHeights).map(Number).map(i => {
+      const o = V.openings(1)[i], h = V.gapHeight(1, i);
+      // windows: on the room half of the wall, clear of frame, bars and glass (they keep to the outer half)
+      const w = o.kind === 'window' ? info[wins.indexOf(wins.find(q => q.i === i))] : null;
+      const n = w ? w.normal : [0, 0];
+      return { i, h, ceil: F.ceil / 100, x: o.x + n[0] * o.depth / 4, z: o.z + n[1] * o.depth / 4, y: w ? h.sill + 0.1 : 0.5 };
+    });
+  });
+  assert(rays.length >= 4, 'measured gaps: ' + rays.length);
+  const hits = await withBuilding(page, 1, (meshes, F, rays) => rays.map(r => {
+    const hit = new THREE.Raycaster(new THREE.Vector3(r.x, r.y, r.z), new THREE.Vector3(0, 1, 0), 0, 10).intersectObjects(meshes, false)[0];
+    return hit ? hit.point.y : null;
+  }), rays);
+  rays.forEach((r, k) => {
+    const y = hits[k], where = `gap ${r.i} (head ${r.h.head})`;
+    if (r.h.head >= r.ceil - 0.05) assert(y === null || y >= r.h.head - 0.02, `no lintel under the ceiling in ${where}: hit at ${y}`);
+    else assert(y !== null && Math.abs(y - r.h.head) <= 0.02, `lintel underside at the head in ${where}: hit at ${y}`);
+  });
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 4. The front lightwell (Ground fixture 1) is a void: nothing of the Ground building stands above
+//    5 cm inside it (rays down, 2 cm in from its outline). The plan still draws it, and walks round it as before.
+export async function lightwellNotExtruded() {
+  const { page, errors } = await open();
+  const high = await withBuilding(page, 1, (meshes, F) => {
+    const p = F.fixtures[1], o = F.origin, out = [];
+    const inside = (x, y) => { let r = false; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) if ((p[i + 1] > y) !== (p[j + 1] > y) && x < (p[j] - p[i]) * (y - p[i + 1]) / (p[j + 1] - p[i + 1]) + p[i]) r = !r; return r; };
+    const edge = (x, y) => { let d = Infinity; for (let i = 0, j = p.length - 2; i < p.length; j = i, i += 2) { const ax = p[j], ay = p[j + 1], bx = p[i], by = p[i + 1], L = (bx - ax) ** 2 + (by - ay) ** 2, t = L ? Math.max(0, Math.min(1, ((x - ax) * (bx - ax) + (y - ay) * (by - ay)) / L)) : 0; d = Math.min(d, Math.hypot(x - ax - t * (bx - ax), y - ay - t * (by - ay))); } return d; };
+    // rays down from just under the ceiling on a 10 cm grid
+    const xs = p.filter((_, i) => !(i % 2)), ys = p.filter((_, i) => i % 2), top = F.ceil / 100 - 0.01;
+    for (let x = Math.min(...xs) + 1; x < Math.max(...xs); x += 10) for (let y = Math.min(...ys) + 1; y < Math.max(...ys); y += 10) {
+      if (!inside(x, y) || edge(x, y) <= 2) continue;
+      const hit = new THREE.Raycaster(new THREE.Vector3((o[0] + x) / 100, top, (o[1] + y) / 100), new THREE.Vector3(0, -1, 0), 0, 10).intersectObjects(meshes, false)[0];
+      if (hit && hit.point.y > 0.05) { out.push([Math.round(x), Math.round(y), +hit.point.y.toFixed(2)]); if (out.length > 5) return out; }
+    }
+    return out;
+  });
+  assert.equal(JSON.stringify(high), '[]', 'Ground building above 5 cm in the lightwell');
+  const plan = await page.evaluate(() => {
+    const F = planner.plan[1], svg = planner.floorSVG(1);
+    return { n: (svg.match(/class="fix"/g) || []).length, want: F.fixtures.length, voids: F.voidFixtures, cell: planner.v3.cell(1, 60, 1400) };
+  });
+  assert.equal(JSON.stringify(plan.voids), '[1]', 'Ground voidFixtures');
+  assert.equal(plan.n, plan.want, 'every fixture, the lightwell too, is drawn in the plan');
+  assert.equal(plan.cell, 3, 'the lightwell is still joinery in the plan raster');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 5. The heights change nothing about walking: the Ground walk grid and every Go-to-room glide are
+//    the same with gapHeights removed and present.
+export async function walkUnchangedByHeights() {
+  const { page, errors } = await open();
+  const probe = () => page.evaluate(() => {
+    const V = planner.v3, fi = 1, F = planner.plan[fi], wk = V.walkable(fi);
+    let grid = '';
+    for (let y = 0; y < F.h; y += 20) for (let x = 0; x < F.w; x += 20) grid += wk.canStand(x, y, V.WALK.radius) ? 1 : 0;
+    const vps = V.roomList(fi).filter(r => !r.outdoor).map(r => [V.roomViewpoint(fi, r.i), r.poly]).filter(v => v[0]), routes = [];
+    for (const [a] of vps) for (const [b, poly] of vps) if (a !== b) routes.push(V.walkRoute(wk, a, V.openStart(wk, b, poly) || b));
+    return { grid, routes: JSON.stringify(routes), n: routes.filter(Boolean).length, has: !!F.gapHeights };
+  });
+  const present = await probe();
+  assert(present.has, 'Ground has gapHeights');
+  await page.evaluate(() => { window.__gh = planner.plan[1].gapHeights; delete planner.plan[1].gapHeights; });
+  const removed = await probe();
+  await page.evaluate(() => { planner.plan[1].gapHeights = window.__gh; });
+  assert(present.n >= 1 && present.grid.includes('1'), 'glides found: ' + present.n);
+  assert.equal(present.grid, removed.grid, 'walk grid');
+  assert.equal(present.routes, removed.routes, 'glides');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}

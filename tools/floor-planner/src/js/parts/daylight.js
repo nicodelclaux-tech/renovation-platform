@@ -11,8 +11,6 @@ const DAY_CFG = {
   spot: { color: 0xfff1de, intensity: 3.4, distance: 4, angle: 1.2, penumbra: 1, decay: 1, reach: 1.2 },
   exposure: 1.05, sun: 0xffecd6,
 };
-/* A window's sill top and head (m above the floor) when the windows lane's windowInfo is absent. */
-const DAY_SILL = 0.85, DAY_HEAD = 2.1;
 
 /* What lies on side s (+1 / −1 along the wall's normal axis) of window opening o: indoor and outdoor
  * area hits of probes across the glass width (−40 %…+40 %) at 10, 30 and 60 cm beyond the wall face,
@@ -51,7 +49,8 @@ function day_windows(fi) {
     const p = day_probe(fi, o, 1), m = day_probe(fi, o, -1);
     if (p.inn && m.inn && !p.out && !m.out) return;   // an internal window
     let w = info && info[k];
-    if (!w) { const s = day_side(fi, o, p, m); w = { x: o.x, z: o.z, y0: DAY_SILL, y1: DAY_HEAD, width: o.width, normal: o.along === 'z' ? [s, 0] : [0, s] }; }
+    // without the windows lane: the opening's sill and head (gapHeight) bound the glass
+    if (!w) { const s = day_side(fi, o, p, m), h = gapHeight(fi, o.i); w = { x: o.x, z: o.z, y0: h.sill, y1: h.head, width: o.width, normal: o.along === 'z' ? [s, 0] : [0, s] }; }
     const [nx, nz] = w.normal;
     out.push(Object.assign({}, w, { face: [o.x + nx * o.depth / 2, o.z + nz * o.depth / 2] }));
   });
