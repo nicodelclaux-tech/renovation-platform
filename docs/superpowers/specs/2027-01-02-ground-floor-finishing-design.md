@@ -21,9 +21,9 @@ Extend the per-floor-key approach already used: new optional keys, documented in
 ## Constraints
 - Floors without the new keys render exactly as today. Floors 0, 2, 3 and 4 must have identical mesh hashes.
 - Existing tests stay green. Draw-call bounds are re-set only with measured counts.
-- Go-to-room routes are unchanged. Walk collision is unchanged except for one thing: the walker may no longer pass through the bay diagonals, because they are now solid.
+- Go-to-room routes are unchanged. Walk collision is unchanged except for the bay diagonals, which are now solid so the walker may no longer pass through them, and the two recorded changes below (the fireplace-wall doors, the west bay pier).
 - No network, no new dependencies, and no scan files in the repo.
-- HTML growth is about +8 KB or less over 1,269,444 B.
+- HTML growth is +12 KB or less over 1,269,444 B. (The first text said about +8 KB; the controller raised the budget to +12 KB during review, once the bay walls, piers and downstand were measured.)
 
 ## Decisions (controller's calls)
 - **Bay diagonals.** Use a 3D-only key, `bayWalls`: a list of segments, each with a thickness, a sill and a head, so the window and its frame are built by the windows part. Walk blocks these segments too. The 2D plan drawing is unchanged.
@@ -31,7 +31,10 @@ Extend the per-floor-key approach already used: new optional keys, documented in
 - **Downstand.** Use `downstands: [[x1, y1, x2, y2, soffitCm]]`. It is 3D only and sits above head height, so walk is unaffected.
 
 ## Added by the owner
-- Remove Ground gaps 14 and 15, the fireplace-wall doors, which don't exist in the real house. Gap 16 becomes 14. Walk changes only along that wall.
+- Remove Ground gaps 14 and 15, the fireplace-wall doors, which don't exist in the real house. Gap 16 becomes 14. This is a 2D and walk change: the 2D plan no longer draws the two doors, and walk now meets a solid wall along the fireplace wall (only there).
+
+## Changes recorded during execution
+- **West bay pier, 2 cm.** Wall ring 1 (the west pier) is extended to x 208, so that it meets the centre window's gap and closes a 2 cm slot that was open full height. This is a 2D and walk change: the plan's wall moves by 2 cm there, and the walk raster with it. The 3D change is the closed slot.
 
 ## Out of scope
 - Other floors, finishes and colours.

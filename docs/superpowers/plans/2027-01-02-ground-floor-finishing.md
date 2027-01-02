@@ -13,11 +13,16 @@
 ## Global Constraints
 - "Floors without the new keys render exactly as today." Floors 0, 2, 3 and 4 must have identical mesh hashes.
 - Existing tests stay green. Draw-call bounds are re-set only with measured counts.
-- Go-to-room routes are unchanged. Walk collision is unchanged, except that the bay diagonals now block.
+- Go-to-room routes are unchanged. Walk collision is unchanged, except that the bay diagonals now block, and for the two changes recorded below.
 - No network, no new dependencies, and no scan files in the repo.
-- HTML growth is about +8 KB or less over 1,269,444 B.
+- HTML growth is +12 KB or less over 1,269,444 B. (Raised from about +8 KB by the controller's ruling during review.)
 - Rebuild with `node build.mjs`, and commit the HTML together with its sources.
 - Parts are concatenated into one block scope. Keep helpers block-scoped: no function declarations at a part's top level.
+
+## Changes recorded during execution
+- **The owner removed the fireplace-wall doors** (Ground gaps 14 and 15; gap 16 becomes 14). This is a 2D and walk change: the 2D plan no longer draws them, and walk meets a solid wall along the fireplace wall.
+- **West bay pier, 2 cm** (Task 2's fix round). Wall ring 1 is extended to x 208, closing the 2 cm full-height slot by the centre window. This is a 2D and walk change: the plan's wall, and the walk raster, move by 2 cm there.
+- **Budget.** The HTML budget is +12 KB over 1,269,444 B (was about +8 KB).
 
 ## Review Focus
 - The cornice around gap 7 (head 330, the hall opening) and around gaps 2, 3 and 4 is gone, with nothing left floating. The cornice along the plain walls is intact.
