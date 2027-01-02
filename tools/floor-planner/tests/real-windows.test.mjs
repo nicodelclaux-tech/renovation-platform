@@ -34,7 +34,8 @@ const partOutput = (page, cutaway) => page.evaluate(cut => {
     return { role: m.userData.win, op: m.userData.op, mat: m.material.name, transparent: !!m.material.transparent, min: b.min.toArray(), max: b.max.toArray() };
   });
   for (const m of out) m.geometry.dispose();
-  return { res, ops: V.openings(c.fi).filter(o => o.kind === 'window'), fi: c.fi };
+  // (windows a glazed span replaces draw nothing of their own)
+  return { res, ops: V.openings(c.fi).filter(o => o.kind === 'window' && !V.gapReplaced(c.fi, o.i)), fi: c.fi };
 }, cutaway);
 
 // 1. Full walls: every window has frame pieces along all four glass edges and at least one bar.
@@ -93,7 +94,8 @@ export async function glassRecessed() {
       const ops = V.openings(fi);
       for (const m of out) {
         if (m.userData.win !== 'frame' && m.userData.win !== 'bar') continue;
-        const o = ops[m.userData.op], b = new THREE.Box3().setFromObject(m), a = o.along === 'x' ? 'z' : 'x';
+        // a window's pieces carry its gap index, a glazed span's its span id
+        const o = typeof m.userData.op === 'number' ? ops[m.userData.op] : V.glazedSpans(fi).find(s => s.i === m.userData.op), b = new THREE.Box3().setFromObject(m), a = o.along === 'x' ? 'z' : 'x';
         const lo = b.min[a] - o[a], hi = b.max[a] - o[a];
         if (lo < -o.depth / 2 - 1e-6 || hi > o.depth / 2 + 1e-6) bad.push(`floor ${fi} gap ${o.i} ${m.userData.win}: ${(lo * 100).toFixed(1)}..${(hi * 100).toFixed(1)} cm, wall ±${(o.depth * 50).toFixed(1)}`);
       }

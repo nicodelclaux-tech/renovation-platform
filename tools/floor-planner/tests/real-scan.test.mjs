@@ -35,18 +35,20 @@ export async function gapHeightDefaults() {
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
-// 1b. Data out of range is clamped: a head above the ceiling to 2 cm under it, a sill above the head
-//     below the head; neither crashes the build.
+// 1b. Data out of range is clamped: a head above the ceiling to 2 cm under it, a head under the sill up
+//     to the sill + 0.3 m (and never under 0.3 m), the sill to [0, head - 0.15].
 export async function gapHeightClamps() {
   const { page, errors } = await open();
   const r = await page.evaluate(() => {
     const V = planner.v3, F = planner.plan[1], saved = F.gapHeights;
-    F.gapHeights = Object.assign({}, saved, { 8: [400, 500], 5: [250, 200] });
-    try { return { a: V.gapHeight(1, 8), b: V.gapHeight(1, 5) }; }
+    F.gapHeights = Object.assign({}, saved, { 8: [400, 500], 5: [250, 200], 7: [-20, 5] });
+    try { return { a: V.gapHeight(1, 8), b: V.gapHeight(1, 5), c: V.gapHeight(1, 7) }; }
     finally { F.gapHeights = saved; }
   });
   assert(r.a && Math.abs(r.a.head - 3.28) < 1e-9 && r.a.sill < r.a.head, 'head clamped under the ceiling: ' + JSON.stringify(r.a));
-  assert(r.b && r.b.head === 2 && r.b.sill < r.b.head && r.b.sill >= 0, 'sill under the head: ' + JSON.stringify(r.b));
+  assert(r.b && r.b.head >= r.b.sill + 0.15 - 1e-9 && r.b.sill >= 0 && r.b.head <= 3.28 + 1e-9, 'sill under the head: ' + JSON.stringify(r.b));
+  assert(Math.abs(r.b.head - 2.8) < 1e-9, 'a head under the sill rises to the sill + 0.3: ' + JSON.stringify(r.b));
+  assert(r.c && r.c.head >= 0.3 - 1e-9 && r.c.sill === 0, 'a head of at least 0.3 m: ' + JSON.stringify(r.c));
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
@@ -121,8 +123,8 @@ export async function lightwellNotExtruded() {
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
-// 5. The heights change nothing about walking: the Ground walk grid and every Go-to-room glide are
-//    the same with gapHeights removed and present.
+// 5. The scan data changes nothing about walking: the Ground walk grid and every Go-to-room glide are
+//    the same with gapHeights, voidFixtures and glazedSpans removed and present.
 export async function walkUnchangedByHeights() {
   const { page, errors } = await open();
   const probe = () => page.evaluate(() => {
@@ -131,15 +133,51 @@ export async function walkUnchangedByHeights() {
     for (let y = 0; y < F.h; y += 20) for (let x = 0; x < F.w; x += 20) grid += wk.canStand(x, y, V.WALK.radius) ? 1 : 0;
     const vps = V.roomList(fi).filter(r => !r.outdoor).map(r => [V.roomViewpoint(fi, r.i), r.poly]).filter(v => v[0]), routes = [];
     for (const [a] of vps) for (const [b, poly] of vps) if (a !== b) routes.push(V.walkRoute(wk, a, V.openStart(wk, b, poly) || b));
-    return { grid, routes: JSON.stringify(routes), n: routes.filter(Boolean).length, has: !!F.gapHeights };
+    return { grid, routes: JSON.stringify(routes), n: routes.filter(Boolean).length, has: !!(F.gapHeights && F.voidFixtures && F.glazedSpans) };
   });
   const present = await probe();
-  assert(present.has, 'Ground has gapHeights');
-  await page.evaluate(() => { window.__gh = planner.plan[1].gapHeights; delete planner.plan[1].gapHeights; });
+  assert(present.has, 'Ground has gapHeights, voidFixtures and glazedSpans');
+  const KEYS = ['gapHeights', 'voidFixtures', 'glazedSpans'];
+  await page.evaluate(KEYS => { const F = planner.plan[1]; window.__keys = {}; for (const k of KEYS) { window.__keys[k] = F[k]; delete F[k]; } }, KEYS);
   const removed = await probe();
-  await page.evaluate(() => { planner.plan[1].gapHeights = window.__gh; });
+  await page.evaluate(() => Object.assign(planner.plan[1], window.__keys));
   assert(present.n >= 1 && present.grid.includes('1'), 'glides found: ' + present.n);
   assert.equal(present.grid, removed.grid, 'walk grid');
   assert.equal(present.routes, removed.routes, 'glides');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 6. The rear French door is one glazed span: from the room, a ray at 1.5 m through its middle meets
+//    glass, and one at 3.0 m the wall filling the hole over its head. The gaps it replaces draw
+//    nothing of their own (real-daylight counts its light patch).
+export async function frenchDoorSpan() {
+  const { page, errors } = await open();
+  const r = await page.evaluate(() => {
+    const V = planner.v3; if (typeof V.glazedSpans !== 'function') return null;
+    const s = V.glazedSpans(1)[0], g = V.glazedInfo(1)[0];
+    return s && { s, g, replaced: [1, 12].map(i => V.gapReplaced(1, i)) };
+  });
+  assert(r, 'a Ground glazed span');
+  assert.equal(JSON.stringify(r.replaced), '[true,true]', 'gaps 1 and 12 replaced');
+  assert(Math.abs(r.s.sill - 0.1) < 1e-9 && Math.abs(r.s.head - 2.8) < 1e-9, 'threshold 10, head 280: ' + JSON.stringify(r.s));
+  assert(r.g.normal[1] === 1, 'the span faces into the room (+z): ' + r.g.normal);
+  // rays from 1 m inside the room, square on, at the span's middle (clear of the meeting rail and mullions)
+  const hits = await withBuilding(page, 1, (meshes, F, s) => [1.5, 3.0].map(y => {
+    const h = new THREE.Raycaster(new THREE.Vector3(s.x + 0.2, y, s.z + 1), new THREE.Vector3(0, 0, -1), 0, 2).intersectObjects(meshes, false)[0];
+    return h && { z: h.point.z, glass: !!h.object.material.transparent };
+  }), r.s);
+  assert(hits[0] && hits[0].glass, 'glass at 1.5 m: ' + JSON.stringify(hits[0]));
+  assert(hits[1] && !hits[1].glass && Math.abs(hits[1].z - (r.s.z + r.s.depth / 2)) < 0.01, 'the fill at 3.0 m on the wall line: ' + JSON.stringify(hits[1]));
+  // the windows part draws nothing for the replaced gaps
+  const own = await page.evaluate(() => {
+    const V = planner.v3, part = V.parts.find(p => p.name === 'windows'), F = planner.plan[1], o = F.origin;
+    const mat = () => new THREE.MeshStandardMaterial(), wallMats = [mat(), mat()];
+    const ctx = { fi: 1, F, cutaway: false, walking: true, export: false, light: true, wallH: F.ceil / 100, wallMats, mat, toWorldXZ: (f, x, y) => [(o[0] + x) / 100, (o[1] + y) / 100] };
+    const out = part.build(ctx), ops = out.map(m => m.userData.op);
+    out.forEach(m => m.geometry.dispose());
+    return { gaps: ops.filter(i => i === 1 || i === 12).length, span: ops.filter(i => i === 'span0').length };
+  });
+  assert.equal(own.gaps, 0, 'nothing drawn for gaps 1 and 12');
+  assert(own.span >= 7, 'frame, mullions, rail and glass for the span: ' + own.span);
   assert.equal(errors.join('\n'), '', 'page errors');
 }

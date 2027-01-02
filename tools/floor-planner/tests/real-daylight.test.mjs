@@ -65,31 +65,32 @@ export async function brighterByWindows() {
 }
 
 // 1b. The patch alone (spot lights hidden) is brightest at the window and fades into the room: it adds
-//     more light 20 cm from the front window's wall face than 180 cm out.
+//     more light 20 cm from the rear glazing's wall face (the French door span that replaces gap 1)
+//     than 180 cm out, along the span's middle.
 export async function patchFadesIntoRoom() {
   const { page, errors } = await open();
   await walking(page);
   const r = await page.evaluate(() => {
     const V = planner.v3, F = planner.plan[1], o = F.origin;
-    V.wp = { x: 149, y: 700 }; V.yaw = 0; V.pitch = -0.35; V.eye = 1.6; V.placeWalker();
+    V.wp = { x: 220, y: 700 }; V.yaw = 0; V.pitch = -0.35; V.eye = 1.6; V.placeWalker();
     V.scene.traverse(x => { if (x.isSpotLight) x.visible = false; });
     let patch = null; V.building.traverse(x => { if (x.material && x.material.name === 'day_patch') patch = x; });
-    const face = F.gaps[1][1] + F.gaps[1][3];   // the front window's inner wall face (plan y, cm)
+    const sp = F.glazedSpans[0], px = (sp.x0 + sp.x1) / 2, face = sp.y + sp.depth / 2;   // the span's middle and inner wall face (plan cm)
     const lumaAt = ys => {
       V.camera.updateMatrixWorld(); V.renderer.render(V.scene, V.camera);
       const el = V.renderer.domElement, c = document.createElement('canvas'); c.width = el.width; c.height = el.height;
       const g = c.getContext('2d'); g.drawImage(el, 0, 0);
       return ys.map(y => {
-        const s = new THREE.Vector3((o[0] + 149) / 100, 0, (o[1] + face + y) / 100).project(V.camera);
+        const s = new THREE.Vector3((o[0] + px) / 100, 0, (o[1] + face + y) / 100).project(V.camera);
         const d = g.getImageData(Math.round((s.x + 1) / 2 * el.width), Math.round((1 - s.y) / 2 * el.height), 1, 1).data;
         return 0.2126 * d[0] + 0.7152 * d[1] + 0.0722 * d[2];
       });
     };
     const on = lumaAt([20, 180]); patch.visible = false; const off = lumaAt([20, 180]); patch.visible = true;
     V.scene.traverse(x => { if (x.isSpotLight) x.visible = true; }); V.needRender = true;
-    return { gap: F.gaps[1], added20: on[0] - off[0], added180: on[1] - off[1] };
+    return { span: sp, replaced: V.gapReplaced(1, 1), added20: on[0] - off[0], added180: on[1] - off[1] };
   });
-  assert(r.gap[4] === 1 && r.gap[0] === 125 && r.gap[1] === 290, 'gap 1 is the front window: ' + JSON.stringify(r.gap));
+  assert(r.replaced && r.span.x0 < 173 && r.span.x1 > 125, 'the span replaces gap 1: ' + JSON.stringify(r.span));
   assert(r.added20 > 5, `the patch lights the floor by the window: ${JSON.stringify(r)}`);
   assert(r.added20 > r.added180, `the patch is brighter at 20 cm than at 180 cm: ${JSON.stringify(r)}`);
   assert.equal(errors.join('\n'), '', 'page errors');
@@ -161,7 +162,7 @@ export async function idleStaysIdleWithDaylight() {
 
 // 5. Every floor with an exterior window gets a light patch per exterior window while walking, the
 //    lower ground included; internal windows (between two rooms: first floor gap 6, third floor gap 2)
-//    let no daylight in.
+//    let no daylight in. A glazed span (the Ground French door) counts as one window.
 export async function patchesOnEveryFloor() {
   const { page, errors } = await open();
   await walking(page);
@@ -172,10 +173,11 @@ export async function patchesOnEveryFloor() {
     await rebuilt(page);
     const r = await page.evaluate(f => {
       let verts = 0; planner.v3.building.traverse(o => { if (o.material && o.material.name === 'day_patch') verts += o.geometry.attributes.position.count; });
-      const wins = planner.plan[f].gaps.map((g, i) => [g, i]).filter(([g]) => g[4] === 1).map(([, i]) => i);
-      return { patches: verts / 12, wins };   // a patch is 4 triangles (both windings)
+      // windows a glazed span replaces are lit as the span, which gets a patch of its own
+      const wins = planner.plan[f].gaps.map((g, i) => [g, i]).filter(([g, i]) => g[4] === 1 && !planner.v3.gapReplaced(f, i)).map(([, i]) => i);
+      return { patches: verts / 12, wins, spans: planner.v3.glazedSpans(f).length };   // a patch is 4 triangles (both windings)
     }, f);
-    const exterior = r.wins.filter(i => !(INTERNAL[f] || []).includes(i)).length;
+    const exterior = r.wins.filter(i => !(INTERNAL[f] || []).includes(i)).length + r.spans;
     assert(exterior >= 1, `floor ${f} has an exterior window`);
     assert.equal(r.patches, exterior, `floor ${f}: one patch per exterior window`);
   }

@@ -160,10 +160,13 @@ export async function glassBehindBars() {
     let windows = 0, thin = 0;
     planner.plan.forEach((F, fi) => {
       const out = part.build(Object.assign({}, c, { fi, F, cutaway: false, wallH: F.ceil / 100, walking: true }));
-      const ops = V.openings(fi), info = V.windowInfo(fi), win = ops.filter(o => o.kind === 'window');
-      win.forEach((o, k) => {
+      // every window (with its windowInfo entry) a glazed span does not replace, and the glazed spans
+      const ops = V.openings(fi), info = V.windowInfo(fi), glazed = V.glazedInfo(fi);
+      const win = ops.filter(o => o.kind === 'window').map((o, k) => [o, info[k]]).filter(([o]) => !V.gapReplaced(fi, o.i))
+        .concat(V.glazedSpans(fi).map((o, k) => [o, glazed[k]]));
+      win.forEach(([o, w]) => {
         windows++; if (o.depth < 0.1) thin++;
-        const a = o.along === 'x' ? 'z' : 'x', s = info[k].normal[a === 'x' ? 0 : 1];
+        const a = o.along === 'x' ? 'z' : 'x', s = w.normal[a === 'x' ? 0 : 1];
         // distance toward the outside from the wall mid-line of a mesh's outer and inner faces
         const faces = role => out.filter(m => m.userData.op === o.i && m.userData.win === role).map(m => {
           const b = new THREE.Box3().setFromObject(m), lo = (b.min[a] - o[a]) * -s, hi = (b.max[a] - o[a]) * -s;

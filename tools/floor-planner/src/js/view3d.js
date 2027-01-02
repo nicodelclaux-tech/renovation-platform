@@ -230,16 +230,40 @@ function openings(fi) {
 /* Optional per-floor scan data in plan-data.json (a floor without a key renders as before):
  *   gapHeights    { "<gap index>": [sill cm, head cm] }: a gap's measured sill and head above the floor.
  *   voidFixtures  [fixture index, …]: outlines that are voids (a lightwell): drawn in the plan, not in 3D.
- * gapHeight(fi, i) → { sill, head } (m): the measured values, the head clamped to 2 cm under the ceiling
- * and the sill to 0…15 cm under the head; without data, a window 0.85 / 2.1 m, anything else 0 / 2.1 m
- * (the ceiling where that is lower). Lintels, sills, window frames and glass, door architraves and leaves
- * and the daylight all follow it. Pure. */
+ *   glazedSpans   [{ x0, x1, y, depth, sill, head, mullions: [x…], fill: [x0, x1], replaces: [gap…] }]:
+ *                 a glazed screen (a French door and its side lights) across a wall hole, running along
+ *                 plan x on the line y (plan cm; depth the frame's depth): frame, mullions and glass
+ *                 from sill to head (cm), a threshold under it and a wall filling fill[0]…fill[1] from
+ *                 the head to the ceiling (and from the floor where the fill runs past the frame). The gaps it replaces draw nothing in 3D. 3D only: walking and
+ *                 the plan read F.gaps, so the walker passes through the span as before.
+ * gapHeight(fi, i) → { sill, head } (m): the measured values, the head at least the sill + 0.3 and 0.3 m
+ * and at most 2 cm under the ceiling, the sill clamped to [0, head − 0.15]; without data, a window
+ * 0.85 / 2.1 m, anything else 0 / 2.1 m (the ceiling where that is lower). Lintels, sills, window frames
+ * and glass, door architraves and leaves and the daylight all follow it. Pure. */
 function gapHeight(fi, i) {
   const F = PLAN[fi], ceil = F.ceil / 100, m = F.gapHeights && F.gapHeights[i];
   if (!m) return { sill: F.gaps[i][4] ? 0.85 : 0, head: Math.min(2.1, ceil) };
-  const head = Math.min(m[1] / 100, ceil - 0.02);
-  return { sill: Math.max(0, Math.min(m[0] / 100, head - 0.15)), head };
+  const s = Math.max(0, m[0] / 100), head = Math.min(Math.max(m[1] / 100, s + 0.3, 0.3), ceil - 0.02);
+  return { sill: Math.max(0, Math.min(s, head - 0.15)), head };
 }
+/* Floor fi's glazed spans as openings in world metres (the shape of openings(fi), kind 'glazed', along
+ * 'x'), with sill and head (m, the head 2 cm under the ceiling at most), mullions and fill as offsets
+ * (m) along the span from its centre, and the gaps they replace. Pure; cached per floor. */
+const SPANS = new Map();
+function glazedSpans(fi) {
+  if (SPANS.has(fi)) return SPANS.get(fi);
+  const F = PLAN[fi], ceil = F.ceil / 100;
+  const out = (F.glazedSpans || []).map((g, k) => {
+    const cx = (g.x0 + g.x1) / 2, [x, z] = toWorldXZ(fi, cx, g.y), head = Math.min(g.head / 100, ceil - 0.02), fill = g.fill || [g.x0, g.x1];
+    return { i: 'span' + k, kind: 'glazed', x, z, along: 'x', width: (g.x1 - g.x0) / 100, depth: g.depth / 100, clear: g.x1 - g.x0,
+      sill: Math.max(0, Math.min(g.sill / 100, head - 0.15)), head, mullions: (g.mullions || []).map(m => (m - cx) / 100),
+      fill: fill.map(m => (m - cx) / 100), replaces: g.replaces || [] };
+  });
+  SPANS.set(fi, out);
+  return out;
+}
+/* Gap i of floor fi is replaced in 3D by a glazed span. */
+const gapReplaced = (fi, i) => glazedSpans(fi).some(s => s.replaces.includes(i));
 
 /* ---------- building ---------- */
 function buildBuilding() {
@@ -293,6 +317,7 @@ function floorGroup(fi, cutaway, light, exporting = false) {
   }
   // lintels and sills in wall openings (the windows part adds the frames and glass)
   F.gaps.forEach(([gx, gy, gw, gh, win], i) => {
+    if (gapReplaced(fi, i)) return;
     const [cx, cz] = toWorldXZ(fi, gx + gw / 2, gy + gh / 2);
     const W = gw / 100, D = gh / 100, { sill: s, head } = gapHeight(fi, i), top = F.ceil / 100;
     if (!cutaway && top > head + 0.05) { const l = new THREE.Mesh(new THREE.BoxGeometry(W, top - head, D), wallMats[1]); l.position.set(cx, head + (top - head) / 2, cz); l.castShadow = true; grp.add(l); }
@@ -300,6 +325,15 @@ function floorGroup(fi, cutaway, light, exporting = false) {
       const sh = Math.min(s, wallH), sill = new THREE.Mesh(new THREE.BoxGeometry(W, sh, D), wallMats[1]); sill.position.set(cx, sh / 2, cz); grp.add(sill);
     }
   });
+  // glazed spans: the wall filling the hole over the head, and the threshold (the windows part adds the glazing)
+  for (const o of glazedSpans(fi)) {
+    const top = F.ceil / 100, D = o.depth, [u0, u1] = o.fill;
+    if (!cutaway && top > o.head + 0.005) { const l = new THREE.Mesh(new THREE.BoxGeometry(u1 - u0, top - o.head, D), wallMats[1]); l.position.set(o.x + (u0 + u1) / 2, (o.head + top) / 2, o.z); l.castShadow = true; grp.add(l); }
+    if (o.sill > 0) { const sh = Math.min(o.sill, wallH), t = new THREE.Mesh(new THREE.BoxGeometry(o.width, sh, D), wallMats[1]); t.position.set(o.x, sh / 2, o.z); grp.add(t); }
+    // the fill past the frame's ends (the reveal between frame and wall) is wall from the floor up
+    const hw = o.width / 2, below = cutaway ? wallH : o.head;
+    for (const [a0, a1] of [[u0, -hw], [hw, u1]]) if (a1 - a0 > 0.005) { const j = new THREE.Mesh(new THREE.BoxGeometry(a1 - a0, below, D), wallMats[1]); j.position.set(o.x + (a0 + a1) / 2, below / 2, o.z); j.castShadow = true; grp.add(j); }
+  }
   // building parts: meshes merge with the rest, anything else (lights) is kept as it is
   const ctx = { fi, F, cutaway: !!cutaway, walking: V3.walk && !exporting, export: !!exporting, light: !!light, wallH, wallMats, mat, toWorldXZ };
   const loose = [];
@@ -956,4 +990,4 @@ function disposeExport(root) { disposeGroup(root); }
 
 // handles for automated checks
 Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RUG_TEX.size, roomViewpoint, roomList, walkable, floorWalk, walkRoute, nearestStand, openStart, placeWalker, WALK, cell, tone3d, neutral3d, muted3d, EYE, floorElev, isRug,
-  openings, gapHeight, parts: BUILDING_PARTS, furnitureOverrides: FURNITURE_OVERRIDES, lightingHooks: LIGHTING_HOOKS });
+  openings, gapHeight, glazedSpans, gapReplaced, parts: BUILDING_PARTS, furnitureOverrides: FURNITURE_OVERRIDES, lightingHooks: LIGHTING_HOOKS });

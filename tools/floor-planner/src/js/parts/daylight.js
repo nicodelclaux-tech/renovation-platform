@@ -38,7 +38,8 @@ function day_side(fi, o, p, m) {
  * (world m; normal into the room; face is the wall's inner face at the window's centre, where its
  * floor patch starts). Positions, heights and normals come from windowInfo(fi) (the windows lane)
  * when it is there, otherwise from openings(fi). Internal windows (indoor on both sides, no outdoor)
- * let no daylight in and are left out, whichever the source. Cached per floor. */
+ * let no daylight in and are left out, whichever the source. Windows a glazed span replaces are left out
+ * too, and the spans (glazedInfo, the windows lane) are added after the windows. Cached per floor. */
 const DAY_WINS = new Map();
 function day_windows(fi) {
   if (DAY_WINS.has(fi)) return DAY_WINS.get(fi);
@@ -48,12 +49,14 @@ function day_windows(fi) {
   ops.forEach((o, k) => {
     const p = day_probe(fi, o, 1), m = day_probe(fi, o, -1);
     if (p.inn && m.inn && !p.out && !m.out) return;   // an internal window
+    if (gapReplaced(fi, o.i)) return;   // drawn (and lit) as part of a glazed span
     let w = info && info[k];
     // without the windows lane: the opening's sill and head (gapHeight) bound the glass
     if (!w) { const s = day_side(fi, o, p, m), h = gapHeight(fi, o.i); w = { x: o.x, z: o.z, y0: h.sill, y1: h.head, width: o.width, normal: o.along === 'z' ? [s, 0] : [0, s] }; }
     const [nx, nz] = w.normal;
     out.push(Object.assign({}, w, { face: [o.x + nx * o.depth / 2, o.z + nz * o.depth / 2] }));
   });
+  if (typeof glazedInfo === 'function') for (const w of glazedInfo(fi)) out.push(Object.assign({}, w));
   DAY_WINS.set(fi, out);
   return out;
 }
