@@ -56,14 +56,23 @@
     return out;
   };
 
+  /* The wall over the openings of floor fi at the ceiling, plan cm [x, y, w, h]: the lintels floorGroup
+   * builds (not over an opening whose head is within 5 cm of the ceiling, nor over a gap a glazed span
+   * replaces), a breast recess as the fireplace fills it, and a glazed span's filling over its head. */
+  const ceil_lintels = fi => {
+    const F = PLAN[fi], top = F.ceil / 100;
+    return F.gaps.map((g, i) => gapReplaced(fi, i) || gapHeight(fi, i).head >= top - 0.05 ? null : fireplaceRecess(fi, i) || g).filter(Boolean)
+      .concat((F.glazedSpans || []).filter(s => top > Math.min(s.head / 100, top - 0.02) + 0.005).map(s => { const [a, b] = s.fill || [s.x0, s.x1]; return [a, s.y - s.depth / 2, b - a, s.depth]; }));
+  };
+
   /* The wall-face runs of floor F that the cornice follows, plan cm: [{ a, b, n }], n the unit normal into
-   * the room. The wall tops are the walls plus the lintels over the gaps, so every edge of both is cut
+   * the room. The wall tops are the walls plus the lintels (ceil_lintels), so every edge of both is cut
    * into short steps and a step is kept where one side of it is open and indoors. Neighbouring edges of a
    * ring that are both kept share a mitre vector (a.m, b.m). */
   const ceil_runs = fi => {
-    const F = PLAN[fi], indoor = ceil_indoors(fi).has;
-    const rings = [...F.walls.flat(), ...F.gaps.map(([x, y, w, h]) => [x, y, x + w, y, x + w, y + h, x, y + h])];
-    const solid = (x, y) => ceil_inGap(F, x, y) || ceil_inWall(F, x, y);
+    const F = PLAN[fi], indoor = ceil_indoors(fi).has, lintels = ceil_lintels(fi);
+    const rings = [...F.walls.flat(), ...lintels.map(([x, y, w, h]) => [x, y, x + w, y, x + w, y + h, x, y + h])];
+    const solid = (x, y) => lintels.some(([gx, gy, w, h]) => x > gx && x < gx + w && y > gy && y < gy + h) || ceil_inWall(F, x, y);
     const runs = [];
     for (const p of rings) {
       const edges = [];

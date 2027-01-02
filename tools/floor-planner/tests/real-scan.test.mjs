@@ -348,8 +348,8 @@ export async function mantelAt125() {
       let y = -Infinity;
       for (const m of part.build(ctx)) {
         m.updateMatrix(); m.geometry.applyMatrix4(m.matrix); m.geometry.computeBoundingBox();
-        // (full height, the wall filling the breast's recess over the insert runs up to the recess's head)
-        if (cutaway || m.material !== wallMats[1]) y = Math.max(y, m.geometry.boundingBox.max.y);
+        // (full height, the wall filling the breast's recess over the insert runs up to the ceiling)
+        if (cutaway || ![].concat(m.material).includes(wallMats[1])) y = Math.max(y, m.geometry.boundingBox.max.y);
         m.geometry.dispose();
       }
       return y;
@@ -422,5 +422,143 @@ export async function cutawayTopIsStone() {
     return hits.filter(h => Math.abs(h.point.y - 1.1) < 1e-4).map(h => [].concat(h.object.material)[h.face.materialIndex || 0].color.getHexString());
   }, FP);
   assert.equal(JSON.stringify(r), '["c9bea8"]', 'tops at the 1.1 m cut');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// Ground floor finishing, Task 1 (trim clean-up): no cornice where there is no lintel, the chimney
+// breast flush above the mantel, no coplanar tops at the cutaway's cut, and the trim joins.
+
+/* The Ground cornice's wall line while walking (its profile's [0, 8 cm] point, where it meets the wall):
+ * one { p, q, n } per quad, plan cm, n the unit normal out into the room. */
+const corniceLine = page => page.evaluate(() => {
+  const V = planner.v3, F = planner.plan[1], o = F.origin, part = V.parts.find(p => p.name === 'ceilings'), trim = new THREE.MeshStandardMaterial();
+  const ctx = { fi: 1, F, cutaway: false, walking: true, export: false, light: true, wallH: F.ceil / 100, wallMats: [trim, trim], mat: () => trim, toWorldXZ: (f, x, y) => [(o[0] + x) / 100, (o[1] + y) / 100] };
+  const meshes = part.build(ctx), a = meshes[1].geometry.attributes.position, H = F.ceil - 8, out = [];
+  for (let i = 0; i < a.count; i += 3) {
+    const t = [0, 1, 2].map(k => [a.getX(i + k) * 100 - o[0], a.getY(i + k) * 100, a.getZ(i + k) * 100 - o[1]]);
+    const wall = t.filter(v => Math.abs(v[1] - H) < 0.01), next = t.find(v => Math.abs(v[1] - (H + 1.5)) < 0.01);
+    if (wall.length !== 2 || !next || Math.hypot(wall[0][0] - wall[1][0], wall[0][2] - wall[1][2]) < 0.5) continue;
+    // out from the wall line toward the profile's next point (1.5 cm out)
+    const d = [wall[1][0] - wall[0][0], wall[1][2] - wall[0][2]], L = Math.hypot(...d), n = [-d[1] / L, d[0] / L];
+    const s = Math.sign((next[0] - wall[0][0]) * n[0] + (next[2] - wall[0][2]) * n[1]);
+    out.push({ p: [wall[0][0], wall[0][2]], q: [wall[1][0], wall[1][2]], n: [n[0] * s, n[1] * s] });
+  }
+  meshes.forEach(m => m.geometry.dispose());
+  return out;
+});
+
+// 20. No cornice runs round an opening that has no lintel: none within gaps 2, 3, 4 and 7 (head at the
+//     ceiling) grown 10 cm across their wall, away from their jambs (12 cm along: the cornice may return
+//     into a jamb's reveal), and every point of the cornice's wall line has a wall, lintel or span filling
+//     within 1.5 cm behind it just under the cornice (so nothing of the old rings over gaps 1 and 12,
+//     which the glazed span replaces, is left floating).
+//     (The brief's plain "gap plus 10 cm" would also catch the cornice on the wall faces running up to a
+//     jamb, and a mitred return into a reveal reaches up to 11.3 cm in; hence the 12 cm inset along the
+//     opening, and the backing check for the span.)
+export async function noCorniceOverHeadlessGaps() {
+  const { page, errors } = await open();
+  const line = await corniceLine(page), gaps = await page.evaluate(() => planner.plan[1].gaps);
+  assert(line.length > 50, 'cornice quads: ' + line.length);
+  const inside = [];
+  for (const gi of [2, 3, 4, 7]) {
+    const [gx, gy, gw, gh] = gaps[gi], alongX = gw >= gh, ax = alongX ? 12 : -10, ay = alongX ? -10 : 12;
+    for (const { p, q, n } of line) for (const v of [p, q, [p[0] + n[0] * 8, p[1] + n[1] * 8], [q[0] + n[0] * 8, q[1] + n[1] * 8]]) {
+      if (v[0] > gx + ax && v[0] < gx + gw - ax && v[1] > gy + ay && v[1] < gy + gh - ay) inside.push(`gap ${gi}: ${v.map(Math.round)}`);
+    }
+  }
+  assert(!inside.length, `${inside.length} cornice points over headless openings: ${[...new Set(inside)].slice(0, 8).join('; ')}`);
+  const loose = await withBuilding(page, 1, (meshes, F, line) => {
+    const o = F.origin, out = [];
+    for (const { p, q, n } of line) for (const f of [0.2, 0.5, 0.8]) {
+      const x = p[0] + (q[0] - p[0]) * f + n[0], y = p[1] + (q[1] - p[1]) * f + n[1];
+      const h = new THREE.Raycaster(new THREE.Vector3((o[0] + x) / 100, (F.ceil - 9) / 100, (o[1] + y) / 100), new THREE.Vector3(-n[0], 0, -n[1]), 0, 0.025).intersectObjects(meshes, false)[0];
+      if (!h || h.distance > 0.015) out.push(`${Math.round(x)},${Math.round(y)}`);
+    }
+    return out;
+  }, line);
+  assert(!loose.length, `${loose.length} cornice points with nothing behind them: ${[...new Set(loose)].slice(0, 12).join('; ')}`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 21. The chimney breast is flush above the mantel: rays in -x at 1.5, 2.2 and 3.0 m along y 965–1115
+//     (the recess, y 1010–1069, and the breast either side of it) first meet a surface at plan x 72 ± 0.5.
+//     (The brief's y 1020–1060 alone is flush even before: the lintel and the old fill were both at 74.)
+export async function breastFlushAboveMantel() {
+  const { page, errors } = await open();
+  const bad = await withBuilding(page, 1, meshes => {
+    const o = planner.plan[1].origin, out = [];
+    for (const yh of [1.5, 2.2, 3.0]) for (let y = 965; y <= 1115; y += 5) {
+      const h = new THREE.Raycaster(new THREE.Vector3((o[0] + 150) / 100, yh, (o[1] + y) / 100), new THREE.Vector3(-1, 0, 0), 0, 2).intersectObjects(meshes, false)[0];
+      const x = h ? h.point.x * 100 - o[0] : null;
+      if (x === null || Math.abs(x - 72) > 0.5) out.push(`${yh} m, y ${y}: ${x === null ? 'no hit' : x.toFixed(2)}`);
+    }
+    return out;
+  });
+  assert(!bad.length, `${bad.length} rays off the breast face: ${bad.slice(0, 10).join('; ')}`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 22. In the cutaway overview, rays down on a 2 cm grid over the surround's footprint (x 45.5–91.5,
+//     y 956.5–1122.5: either side of the breast face, the 1 cm strip behind it and the slot at y ≈ 1010.5)
+//     never meet two materials at the same height: no z-fighting tops at the 1.1 m cut.
+export async function cutawayFireplaceNoCoplanar() {
+  const { page, errors } = await show3d(1, false);
+  const r = await page.evaluate(() => {
+    const V = planner.v3, F = planner.plan[1], o = F.origin, y0 = V.floorElev(1), meshes = [];
+    V.building.updateMatrixWorld(true); V.building.traverse(m => { if (m.isMesh) meshes.push(m); });
+    const out = [];
+    let tops = 0;
+    for (let x = 45.5; x <= 91.5; x += 2) for (let y = 956.5; y <= 1122.5; y += 2) {
+      const hits = new THREE.Raycaster(new THREE.Vector3((o[0] + x) / 100, y0 + 3, (o[1] + y) / 100), new THREE.Vector3(0, -1, 0), 0, 4).intersectObjects(meshes, false);
+      const mats = hits.map(h => ({ y: h.point.y, m: [].concat(h.object.material)[h.face.materialIndex || 0].uuid }));
+      if (mats.some(h => Math.abs(h.y - y0 - 1.1) < 1e-4)) tops++;
+      for (let i = 0; i < mats.length; i++) for (let j = i + 1; j < mats.length; j++) if (Math.abs(mats[i].y - mats[j].y) < 2e-4 && mats[i].m !== mats[j].m) out.push(`${x},${y} at ${(mats[i].y - y0).toFixed(3)}`);
+    }
+    return { cutaway: V.cutaway && !V.walk, tops, out: [...new Set(out)] };
+  });
+  assert(r.cutaway && r.tops > 500, 'cutaway tops probed: ' + JSON.stringify([r.cutaway, r.tops]));
+  assert(!r.out.length, `${r.out.length} coplanar tops: ${r.out.slice(0, 10).join('; ')}`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 23. Walking, the rail on the fireplace wall's alcove (plan y 1122–1294) is one front at x ≈ 45, with no
+//     break over 1 cm (the wall has no openings now: its two doors, never in the house, are gone), and
+//     no other rail front runs there.
+export async function railContinuousOnFireplaceWall() {
+  const { page, errors } = await show3d(1, false);
+  const fronts = (await railFronts(page)).filter(([a, b]) => Math.max(a[0], b[0]) < 70 && Math.abs(a[0] - b[0]) < 0.5 && Math.min(a[1], b[1]) < 1294 && Math.max(a[1], b[1]) > 1122);
+  const off = fronts.filter(([a]) => Math.abs(a[0] - 45) > 0.5);
+  assert(!off.length, 'rail fronts off the wall: ' + JSON.stringify(off.map(f => f.map(p => p.map(Math.round)))));
+  const spans = fronts.map(([a, b]) => [Math.min(a[1], b[1]), Math.max(a[1], b[1])]).sort((p, q) => p[0] - q[0]);
+  let reach = 1124, breaks = [];
+  for (const [s, t] of spans) { if (s - reach > 1) breaks.push([reach, s].map(Math.round)); reach = Math.max(reach, t); }
+  if (reach < 1291) breaks.push([Math.round(reach), 1291]);
+  assert(spans.length && !breaks.length, `rail breaks on y 1124–1291: ${JSON.stringify(breaks)} (${spans.length} fronts)`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 24. Where two runs of skirting or rail meet end to end (parallel fronts, ends within 1 cm), their fronts
+//     are in line (< 1 mm apart): no steps where a run meets a lintel or the breast.
+export async function noTrimSteps() {
+  const { page, errors } = await show3d(1, false);
+  const [board] = (await partMeshes(page, { walking: true }))[1].meshes;
+  const steps = [];
+  for (const [name, y0, y1] of [['rail', 283.5, 286.5], ['skirting', 0, 22]]) {
+    const segs = [];
+    for (const t of board.tris) {
+      const foot = t.filter(v => Math.abs(v[1] - y0) < 0.01), head = t.filter(v => Math.abs(v[1] - y1) < 0.01);
+      if (foot.length !== 2 || head.length !== 1) continue;
+      const p = [foot[0][0], foot[0][2]], q = [foot[1][0], foot[1][2]], L = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      // fronts only: longer than a board's depth (not its ends)
+      if (L > 2.05) segs.push({ p, q, d: [(q[0] - p[0]) / L, (q[1] - p[1]) / L] });
+    }
+    for (const A of segs) for (const B of segs) {
+      if (A === B || Math.abs(A.d[0] * B.d[0] + A.d[1] * B.d[1]) < 0.999) continue;
+      const n = [-A.d[1], A.d[0]], off = Math.abs((B.p[0] - A.p[0]) * n[0] + (B.p[1] - A.p[1]) * n[1]);
+      if (off < 0.1 || off > 3) continue;
+      for (const e of [A.p, A.q]) for (const f of [B.p, B.q]) if (Math.abs((f[0] - e[0]) * A.d[0] + (f[1] - e[1]) * A.d[1]) < 1) steps.push(`${name} ${e.map(Math.round)}: ${off.toFixed(2)} cm`);
+    }
+  }
+  assert(!steps.length, `${steps.length} steps: ${[...new Set(steps)].slice(0, 10).join('; ')}`);
   assert.equal(errors.join('\n'), '', 'page errors');
 }

@@ -243,6 +243,8 @@ function openings(fi) {
  *                 (parts/skirting.js).
  *   fireplaces    [{ fixture, w, h, insert: [w, h], hearth: [w, d] }] (cm): that fixture is drawn as a
  *                 stone surround w wide (shelf top at h), insert and hearth (parts/fireplace.js); 3D only.
+ *                 A gap in the breast (its centre in the fixture) is its recess: no lintel, filled flush
+ *                 with the breast face up to the ceiling (fireplaceRecess).
  * gapHeight(fi, i) → { sill, head } (m): the measured values, the head at least the sill + 0.3 and 0.3 m
  * and at most 2 cm under the ceiling, the sill clamped to [0, head − 0.15]; without data, a window
  * 0.85 / 2.1 m, anything else 0 / 2.1 m (the ceiling where that is lower). Lintels, sills, window frames
@@ -271,6 +273,63 @@ function glazedSpans(fi) {
 }
 /* Gap i of floor fi is replaced in 3D by a glazed span. */
 const gapReplaced = (fi, i) => glazedSpans(fi).some(s => s.replaces.includes(i));
+/* The frame of fireplace fixture p (a flat outline) on floor F: its long side is along the wall, the room
+ * where an area is, the back the wall face (marched to from its front in 1 cm steps at both ends, then
+ * bisected to the face; else its far side). k the axis along, c across, s the sign out into the room;
+ * P(t, u) → plan [x, y], t cm along from its centre and u cm out from the back. Pure. */
+function fireplaceFrame(F, p) {
+  const xs = p.filter((_, i) => !(i % 2)), ys = p.filter((_, i) => i % 2), lo = [Math.min(...xs), Math.min(...ys)], hi = [Math.max(...xs), Math.max(...ys)];
+  const k = hi[0] - lo[0] >= hi[1] - lo[1] ? 0 : 1, c = 1 - k, mid = (lo[k] + hi[k]) / 2, at = (a, b) => { const q = []; q[k] = a; q[c] = b; return q; };
+  const inWall = q => F.walls.some(g => g.filter(r => pointInPoly(...q, r)).length % 2);
+  const s = [5, 10, 20].some(d => F.areas.some(a => a.k !== 'outdoor' && pointInPoly(...at(mid, hi[c] + d), a.p))) ? 1 : -1;
+  const front = s > 0 ? hi[c] : lo[c], far = s > 0 ? lo[c] : hi[c];
+  let back = far;
+  for (const e of [lo[k] + 3, hi[k] - 3]) for (let v = front; (v - far) * s >= 0; v -= s) {
+    if (!inWall(at(e, v))) continue;
+    let a = v, b = v + s;   // a in the wall, b in front of it
+    if (v !== front) for (let n = 0; n < 24; n++) { const m = (a + b) / 2; if (inWall(at(e, m))) a = m; else b = m; }
+    const face = v === front ? v : (a + b) / 2;
+    if ((face - back) * s > 0) back = face;
+    break;
+  }
+  return { k, c, mid, s, back, far: (far - back) * s, inWall, at, P: (t, u) => at(mid + t, back + s * u) };
+}
+/* Gap i of floor fi when it is the breast recess a fireplace fills (its centre in the fixture): the fill's
+ * rectangle [x, y, w, h] plan cm, flush with the breast face, back to the insert's back (5 cm behind the
+ * fixture or the gap, whichever is deeper) and along the face out to the wall either side (the tracing
+ * leaves a slot of up to a few cm). Null for any other gap. floorGroup builds no lintel over it; the
+ * fireplace part fills it, and the cornice and trim take it for the wall. Pure; cached per floor. */
+const RECESSES = new Map();
+function fireplaceRecess(fi, i) {
+  if (!RECESSES.has(fi)) {
+    const F = PLAN[fi], out = new Map();
+    for (const d of F.fireplaces || []) {
+      const p = F.fixtures[d.fixture];
+      if (!p) continue;
+      const fr = fireplaceFrame(F, p), { k, c, s } = fr;
+      F.gaps.forEach(([gx, gy, gw, gh], gi) => {
+        if (!pointInPoly(gx + gw / 2, gy + gh / 2, p)) return;
+        const L = [gx, gy], H = [gx + gw, gy + gh], u0 = Math.min(Math.min(0, fr.far) - 5, ...[L, H].map(q => (q[c] - fr.back) * s));
+        const lo = [], hi = [];
+        lo[c] = Math.min(fr.back, fr.back + s * u0); hi[c] = Math.max(fr.back, fr.back + s * u0);
+        // along the face, just behind it (the wall's end may slant away from the face), out to the wall
+        // (half-cm steps, then bisected)
+        const behind = fr.back - s * 0.02;
+        for (const [q, end, dir] of [[lo, L[k], -1], [hi, H[k], 1]]) {
+          let t = end, n = 0;
+          while (n < 10 && !fr.inWall(fr.at(t + dir * 0.5, behind))) { t += dir * 0.5; n++; }
+          if (n === 10) { q[k] = end; continue; }
+          let a = t + dir * 0.5, b = t;   // a in the wall, b not
+          for (let j = 0; j < 24; j++) { const m = (a + b) / 2; if (fr.inWall(fr.at(m, behind))) a = m; else b = m; }
+          q[k] = (a + b) / 2;
+        }
+        out.set(gi, [lo[0], lo[1], hi[0] - lo[0], hi[1] - lo[1]]);
+      });
+    }
+    RECESSES.set(fi, out);
+  }
+  return RECESSES.get(fi).get(i) || null;
+}
 
 /* ---------- building ---------- */
 function buildBuilding() {
@@ -327,7 +386,8 @@ function floorGroup(fi, cutaway, light, exporting = false) {
     if (gapReplaced(fi, i)) return;
     const [cx, cz] = toWorldXZ(fi, gx + gw / 2, gy + gh / 2);
     const W = gw / 100, D = gh / 100, { sill: s, head } = gapHeight(fi, i), top = F.ceil / 100;
-    if (!cutaway && top > head + 0.05) { const l = new THREE.Mesh(new THREE.BoxGeometry(W, top - head, D), wallMats[1]); l.position.set(cx, head + (top - head) / 2, cz); l.castShadow = true; grp.add(l); }
+    // (none where the opening reaches the ceiling, nor over a breast recess the fireplace fills)
+    if (!cutaway && top > head + 0.05 && !fireplaceRecess(fi, i)) { const l = new THREE.Mesh(new THREE.BoxGeometry(W, top - head, D), wallMats[1]); l.position.set(cx, head + (top - head) / 2, cz); l.castShadow = true; grp.add(l); }
     if (win && s > 0) {
       const sh = Math.min(s, wallH), sill = new THREE.Mesh(new THREE.BoxGeometry(W, sh, D), wallMats[1]); sill.position.set(cx, sh / 2, cz); grp.add(sill);
     }
@@ -997,4 +1057,4 @@ function disposeExport(root) { disposeGroup(root); }
 
 // handles for automated checks
 Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RUG_TEX.size, roomViewpoint, roomList, walkable, floorWalk, walkRoute, nearestStand, openStart, placeWalker, WALK, cell, tone3d, neutral3d, muted3d, EYE, floorElev, isRug,
-  openings, gapHeight, glazedSpans, gapReplaced, parts: BUILDING_PARTS, furnitureOverrides: FURNITURE_OVERRIDES, lightingHooks: LIGHTING_HOOKS });
+  openings, gapHeight, glazedSpans, gapReplaced, fireplaceRecess, parts: BUILDING_PARTS, furnitureOverrides: FURNITURE_OVERRIDES, lightingHooks: LIGHTING_HOOKS });

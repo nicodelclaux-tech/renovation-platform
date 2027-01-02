@@ -17,16 +17,22 @@
     if (CACHE.has(key)) return CACHE.get(key);
     const F = PLAN[fi], out = [], dep = rail ? RAIL[1] : DEPTH;
     // [x, y, w, h, win, head cm]: the gaps no glazed span replaces, and the spans as doors
-    const gaps = F.gaps.map((g, i) => !gapReplaced(fi, i) && [...g, gapHeight(fi, i).head * 100]).filter(Boolean)
+    // (a breast recess as the fireplace fills it: flush with the breast face)
+    const gaps = F.gaps.map((g, i) => !gapReplaced(fi, i) && [...(fireplaceRecess(fi, i) || g.slice(0, 4)), ...g.slice(4), gapHeight(fi, i).head * 100]).filter(Boolean)
       .concat((F.glazedSpans || []).map(s => { const [a, b] = rail && s.fill || [s.x0, s.x1]; return [a, s.y - s.depth / 2, b - a, s.depth, 0, Infinity]; }));
-    const inWall = (x, y) => F.walls.some(g => g.filter(r => pointInPoly(x, y, r)).length % 2 === 1);
+    const recesses = F.gaps.map((_, i) => fireplaceRecess(fi, i)).filter(Boolean);
+    const inWall = (x, y) => F.walls.some(g => g.filter(r => pointInPoly(x, y, r)).length % 2 === 1) || inGap(recesses, x, y);
     // some fixtures (WC pans, basins) are cut out of the room polygons: those count as room too
     const rooms = F.areas.concat(F.fixtures.filter(p => {
       let x = 0, y = 0; for (let i = 0; i < p.length; i += 2) { x += p[i]; y += p[i + 1]; }
       return !F.areas.some(a => pointInPoly(x * 2 / p.length, y * 2 / p.length, a.p));
     }).map(p => ({ p, k: 'fixture' })));
     // the rail borders living rooms only, and runs on behind the joinery cut out of them
+    // (on a floor with a measured skirting, a window's reveal is not: the sill box and frame are there,
+    // and where they are traced short of it, a board would stand alone in the slot)
+    const reveals = F.skirting != null && !rail ? gaps.filter(g => g[4]) : [];
     const indoor = (x, y, n) => {
+      if (inGap(reveals, x + n[0] * 3, y + n[1] * 3)) return false;
       for (const u of rail ? [3, 8, 14, 30, 60] : [3, 8, 14]) {
         const px = x + n[0] * u, py = y + n[1] * u;
         if (inWall(px, py)) return false;
@@ -68,7 +74,7 @@
         if (e.len < 12 && p.spans.some(s => s[1] > p.len - 1e-6) && q.spans.some(s => s[0] < 1e-6)) e.spans = [[0, e.len]];
       });
       const mitre = (n, m) => { const c = 1 + n[0] * m[0] + n[1] * m[1]; return c < 0.3 ? n : [(n[0] + m[0]) / c, (n[1] + m[1]) / c]; };
-      for (const e of edges) e.cut = e.spans.flatMap(s => outsideOpenings(gaps, e, s, dep));
+      for (const e of edges) e.cut = e.spans.flatMap(s => outsideOpenings(gaps, e, s, dep, F.skirting != null));
       edges.forEach((e, i) => {
         const prev = edges[(i + N - 1) % N], next = edges[(i + 1) % N];
         // an end mitres round its corner only where the next face carries skirting up to that corner,
@@ -135,16 +141,21 @@
   const inGap = (gaps, x, y) => gaps.some(([gx, gy, gw, gh]) => x > gx && x < gx + gw && y > gy && y < gy + gh);
   /* The parts of span [t0, t1] of edge e whose skirting, dep out from the face, stays out of every
    * one of the gaps. Across a gap's wall it is grown by 8 cm: wall faces and gap rectangles are traced a few
-   * cm apart. */
-  const outsideOpenings = (gaps, e, span, dep) => {
+   * cm apart. With `against` (a floor with a measured skirting, F.skirting: other floors keep their
+   * cuts as they are), a face square to the gap that runs on more than that past it is not the opening's
+   * reveal but a wall the opening stands against: on that side it is cut at the gap itself, with no stub
+   * left short of the opening. */
+  const outsideOpenings = (gaps, e, span, dep, against = false) => {
     let spans = [span];
     for (const [gx, gy, gw, gh, win] of gaps) {
-      const alongX = gw >= gh;
+      const alongX = gw >= gh, c = alongX ? 1 : 0, square = Math.abs(e.d[c]) > 0.9;
       // (a side wall running into a window sill goes right up to its face)
-      const across = win && Math.abs(e.d[alongX ? 1 : 0]) > 0.9 ? 0 : 8;
-      const mx = alongX ? 0.05 : across, my = alongX ? across : 0.05;
+      const across = win && square ? 0 : 8, g0 = c ? gy : gx, g1 = g0 + (c ? gh : gw);
+      const e0 = Math.min(e.a[c], e.a[c] + e.d[c] * e.len), e1 = Math.max(e.a[c], e.a[c] + e.d[c] * e.len);
+      const m = [against && square && e0 < g0 - across ? 0.05 : across, against && square && e1 > g1 + across ? 0.05 : across];
+      const mx = alongX ? [0.05, 0.05] : m, my = alongX ? m : [0.05, 0.05];
       let lo = 0, hi = e.len;
-      for (const [k, min, max] of [[0, gx - mx, gx + gw + mx], [1, gy - my, gy + gh + my]]) {
+      for (const [k, min, max] of [[0, gx - mx[0], gx + gw + mx[1]], [1, gy - my[0], gy + gh + my[1]]]) {
         const p = e.a[k], v = e.d[k], from = min - Math.max(0, e.n[k] * dep), to = max - Math.min(0, e.n[k] * dep);
         if (Math.abs(v) < 1e-9) { if (p <= from || p >= to) hi = -1; continue; }
         const u = (from - p) / v, w = (to - p) / v;
