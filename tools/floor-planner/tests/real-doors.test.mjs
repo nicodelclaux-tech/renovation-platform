@@ -195,7 +195,7 @@ export async function leafOpenAgainstWall() {
     }, [fi, r.floors[fi].filter(p => p.role === 'leaf')]);
     assert.equal(bad.length, 0, `floor ${fi}: leaves through a wall in gaps ${bad.join(', ')}`);
   }
-  assert(n >= 18, `leaves found (${n})`);
+  assert(n >= 17, `leaves found (${n})`);   // 19 until the fireplace wall's two doors (never in the house) went
   assert.equal(errors.join('\n'), '', 'page errors');
 }
 
