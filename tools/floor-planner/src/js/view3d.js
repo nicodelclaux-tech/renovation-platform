@@ -402,9 +402,9 @@ function floorGroup(fi, cutaway, light, exporting = false) {
     const sh = new THREE.Shape(shapeFrom(g[0], fi)), b = g.win;
     for (const hole of g.slice(1)) sh.holes.push(new THREE.Path(shapeFrom(hole, fi)));
     const wall = (y, h, ms = wallMats[1], s = sh) => { if (h < 0.005) return; const m = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false }), ms); m.rotation.x = -Math.PI / 2; m.position.y = y; m.castShadow = m.receiveShadow = true; grp.add(m); };
-    // a bay window's piece: under its sill, its jamb at b, over its head
+    // a bay window's piece: under its sill, its jamb at b (its top the cut's ink in the cutaway), over its head
     if (!b) wall(0, wallH, wallMats);
-    else { wall(0, Math.min(b.sill, wallH)); wall(b.sill, Math.min(b.head, wallH) - b.sill, undefined, new THREE.Shape(shapeFrom(b.jamb, fi))); if (!cutaway) wall(b.head, F.ceil / 100 - b.head); }
+    else { wall(0, Math.min(b.sill, wallH)); wall(b.sill, Math.min(b.head, wallH) - b.sill, wallMats, new THREE.Shape(shapeFrom(b.jamb, fi))); if (!cutaway) wall(b.head, F.ceil / 100 - b.head); }
   }
   // lintels and sills in wall openings (the windows part adds the frames and glass)
   F.gaps.forEach(([gx, gy, gw, gh, win], i) => {

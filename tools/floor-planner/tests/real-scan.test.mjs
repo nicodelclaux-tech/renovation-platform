@@ -669,3 +669,49 @@ export async function otherFloorsIdentical() {
   assert.equal(JSON.stringify(present), JSON.stringify(removed), 'mesh hashes');
   assert.equal(errors.join('\n'), '', 'page errors');
 }
+
+// 29. The bay piers: no slot between the west pier and the bay's centre window (rays square into it at
+//     plan x 207 meet the wall face at y 1403), and each diagonal's room face ends on its pier (its corner
+//     within 0.5 cm of a pier ring or inside one: no end face left proud of the pier).
+export async function bayPiersClosed() {
+  const { page, errors } = await open();
+  const slot = await withBuilding(page, 1, (meshes, F) => [0.3, 1.5, 3.1].map(y => {
+    const o = F.origin, h = new THREE.Raycaster(new THREE.Vector3((o[0] + 207) / 100, y, (o[1] + 1380) / 100), new THREE.Vector3(0, 0, 1), 0, 1).intersectObjects(meshes, false)[0];
+    return h && +(h.point.z * 100 - o[1]).toFixed(1);
+  }));
+  assert(slot.every(z => z !== null && Math.abs(z - 1403) < 0.5), 'the wall at the west pier slot (x 207) meets a ray at y ' + JSON.stringify(slot));
+  const B = await bays(page);
+  const far = await page.evaluate(B => B.map(({ w, L, d, n }) => {
+    // the room face's end at b: t/2 from the centre line, into the room (away from n)
+    const p = [w.b[0] - n[0] * w.t / 2, w.b[1] - n[1] * w.t / 2], F = planner.plan[1];
+    let best = Infinity;
+    for (const g of F.walls) for (const r of g) {
+      let c = false;
+      for (let i = 0, j = r.length - 2; i < r.length; j = i, i += 2) {
+        if ((r[i + 1] > p[1]) !== (r[j + 1] > p[1]) && p[0] < (r[j] - r[i]) * (p[1] - r[i + 1]) / (r[j + 1] - r[i + 1]) + r[i]) c = !c;
+        const ex = r[j] - r[i], ey = r[j + 1] - r[i + 1], u = Math.max(0, Math.min(1, ((p[0] - r[i]) * ex + (p[1] - r[i + 1]) * ey) / (ex * ex + ey * ey)));
+        best = Math.min(best, Math.hypot(p[0] - r[i] - ex * u, p[1] - r[i + 1] - ey * u));
+      }
+      if (c) best = 0;
+    }
+    return [p.map(v => +v.toFixed(2)), +best.toFixed(2)];
+  }), B);
+  for (const [p, dist] of far) assert(dist <= 0.5, `a diagonal's room face ends ${dist} cm off its pier at ${p}`);
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 30. In the cutaway, the top of each diagonal's jamb (2 cm past its window, at the 1.1 m cut) is the
+//     walls' cut ink, not their face white.
+export async function bayJambTopIsInk() {
+  const h = await show3d(1, false), { page, errors } = h;
+  const r = await page.evaluate(() => {
+    const V = planner.v3, o = planner.plan[1].origin; V.building.updateMatrixWorld(true);
+    return V.bayWalls(1).wins.map(({ jamb: q }) => {
+      const L = Math.hypot(q[2] - q[0], q[3] - q[1]), u = 2 / L, x = (q[0] + q[6]) / 2 + (q[2] - q[0]) * u, y = (q[1] + q[7]) / 2 + (q[3] - q[1]) * u;
+      const hit = new THREE.Raycaster(new THREE.Vector3((o[0] + x) / 100, V.floorElev(1) + 2, (o[1] + y) / 100), new THREE.Vector3(0, -1, 0), 0, 3).intersectObject(V.building, true)[0];
+      return hit && { y: +(hit.point.y - V.floorElev(1)).toFixed(4), color: [].concat(hit.object.material)[0].color.getHexString() };
+    });
+  });
+  assert(r.length === 2 && r.every(h => h && Math.abs(h.y - 1.1) < 0.002 && h.color !== 'efebe4'), 'jamb tops: ' + JSON.stringify(r));
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
