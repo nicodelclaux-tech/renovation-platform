@@ -84,7 +84,7 @@
     });
     // the skirting runs along window sills, cut at doors; the rail along openings under it, cut at the rest
     const low = g => rail ? g[5] < rail : g[4];
-    out.push(...sillRuns(gaps.filter(low), gaps.filter(g => !low(g)), out, roomSpans, dep));
+    out.push(...sillRuns(gaps.filter(low), gaps.filter(g => !low(g)), out, roomSpans, dep, !!rail));
     CACHE.set(key, out);
     return out;
   };
@@ -94,7 +94,7 @@
    * line with that wall's board, but at least 5 mm proud of the sill. Where instead a side wall's run
    * comes up to the sill's end, the two are mitred into an inner corner. (The rail runs the same way
    * along the lintels of openings under it: `along` are the gaps run along, `doors` those cut at.) */
-  const sillRuns = (along, doors, walls, roomSpans, dep) => {
+  const sillRuns = (along, doors, walls, roomSpans, dep, rail) => {
     const out = [];
     const ends = walls.flatMap(r => [{ end: r.from, other: r.to, n: r.n }, { end: r.to, other: r.from, n: r.n }]);
     for (const [gx, gy, gw, gh] of along) {
@@ -113,9 +113,9 @@
             }
             // (the rail keeps to 1–3 cm proud of the lintel it is on: past that its end is square)
             const nd = near && (near.end.p[c] - a[c]) * sign + dep;
-            if (near && (dep === DEPTH || nd <= 3)) {
+            if (near && (!rail || nd <= 3)) {
               p[k] = near.end.p[k];
-              return { p, m: n, d: Math.max(dep === DEPTH ? 0.5 : 1, nd) };
+              return { p, m: n, d: Math.max(rail ? 1 : 0.5, nd) };
             }
             // a side wall: its end is at (or a little short of) the sill face, and the corner is inner
             const side = atSillEnd && ends.find(w => Math.abs(w.n[k]) > 0.9 && w.n[k] * inward > 0 && (w.other.p[c] - w.end.p[c]) * sign > 0 &&

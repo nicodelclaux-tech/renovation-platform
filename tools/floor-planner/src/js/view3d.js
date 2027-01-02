@@ -234,8 +234,9 @@ function openings(fi) {
  *                 a glazed screen (a French door and its side lights) across a wall hole, running along
  *                 plan x on the line y (plan cm; depth the frame's depth): frame, mullions and glass
  *                 from sill to head (cm), a threshold under it and a wall filling fill[0]…fill[1] from
- *                 the head to the ceiling (and from the floor where the fill runs past the frame). The gaps it replaces draw nothing in 3D. 3D only: walking and
- *                 the plan read F.gaps, so the walker passes through the span as before.
+ *                 the head to the ceiling (and from the floor where the fill runs past the frame). The gaps
+ *                 it replaces draw nothing in 3D. 3D only: walking and the plan read F.gaps, so the walker
+ *                 passes through the span as before.
  *   skirting      cm: the skirting board's height (default 12).
  *   pictureRail   cm: a 3 × 2 cm rail centred this high on the walls of the floor's living rooms (areas
  *                 of kind 'living'), while walking, broken where an opening's head reaches it

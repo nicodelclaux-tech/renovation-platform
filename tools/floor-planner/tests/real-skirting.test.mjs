@@ -93,7 +93,7 @@ export async function edgeBand() {
       for (const [dx, dz] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) for (let s = -3; s <= 3; s += 0.25) {
         const ax = X + dz * s, az = Z + dx * s;
         const hs = [-0.4, 0, 0.4].map(k => ray(ax + dz * k, az + dx * k, 0.5, dx, dz));
-        if (!hs.every(h => h && h.n < -0.999 && h.d > 1.7 && Math.abs(h.d - hs[1].d) < 0.005)) continue;
+        if (!hs[1] || !hs.every(h => h && h.n < -0.999 && h.d > 1.7 && Math.abs(h.d - hs[1].d) < 0.005)) continue;
         // a wall with its board (not the wall under a window, which is an opening)
         if (![-0.4, 0, 0.4].every(k => { const h = ray(ax + dz * k, az + dx * k, 0.06, dx, dz); return h && Math.abs(hs[1].d - h.d - 0.015) < 0.002; })) continue;
         const w = hs[1].p, back = d => [w.x - dx * d, w.z - dz * d];
