@@ -31,8 +31,13 @@ function walkable(f) {
   const rect = ([x, y, w, h], e) => w < h ? [x - e, y, x + w + e, y + h] : [x, y - e, x + w, y + h + e];
   const doors = F.gaps.filter(g => !g[4]).map(g => rect(g, 6)), windows = F.gaps.filter(g => g[4]).map(g => rect(g, 0));
   const items = floorItems(f).filter(solid).map(it => ({ it, box: aabb(it) }));
+  // the bay walls (F.bayWalls), which the raster leaves out
+  const inBay = (x, y) => (F.bayWalls || []).some(({ a, b, t }) => {
+    const dx = b[0] - a[0], dy = b[1] - a[1], L = Math.hypot(dx, dy), u = ((x - a[0]) * dx + (y - a[1]) * dy) / L;
+    return u >= 0 && u <= L && Math.abs((y - a[1]) * dx - (x - a[0]) * dy) / L < t / 2;
+  });
   const floorAt = (x, y) => {
-    if (windows.some(r => inRect(r, x, y))) return false;
+    if (inBay(x, y) || windows.some(r => inRect(r, x, y))) return false;
     if (doors.some(r => inRect(r, x, y))) return true;
     const c = cell(f, x, y);
     if (c === 1 || c === 2) return true;
@@ -41,7 +46,7 @@ function walkable(f) {
     return c === 0 && ((fl(x - 6, y) && fl(x + 6, y)) || (fl(x, y - 6) && fl(x, y + 6)));
   };
   // a wall (not joinery, not a piece) or a window at (x, y): what door openings are cut in
-  const wallAt = (x, y) => windows.some(r => inRect(r, x, y)) || (!doors.some(r => inRect(r, x, y)) && cell(f, x, y) === 4);
+  const wallAt = (x, y) => inBay(x, y) || windows.some(r => inRect(r, x, y)) || (!doors.some(r => inRect(r, x, y)) && cell(f, x, y) === 4);
   const nearDoor = (x, y, r) => doors.some(d => Math.hypot(Math.max(d[0] - x, 0, x - d[2]), Math.max(d[1] - y, 0, y - d[3])) <= r);
   // every test point: on a ring at q (16 points) and one at half of it (8 points)
   const ringOk = (x, y, q, ok) => {

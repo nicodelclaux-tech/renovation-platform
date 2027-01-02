@@ -58,6 +58,12 @@ function glazedInfo(fi) {
   return out;
 }
 
+/* Floor fi's bay windows (bayWalls) as glass rectangles, as glazedInfo. */
+const bayInfo = fi => bayWalls(fi).wins.map(b => {
+  const c = Math.cos(b.phi), s = Math.sin(b.phi), at = v => [b.x + v * s, b.z + v * c], [x, z] = at(-b.s * win_setback(b));
+  return { x, z, y0: b.sill + WIN_FRAME, y1: b.head - WIN_FRAME, width: b.width - 2 * WIN_FRAME, normal: [b.s * s, b.s * c], face: at(b.s * b.depth / 2) };
+});
+
 /* The frame, bars, glass and (for a window) the board of opening o, into out: normal into the room,
  * glass `back` toward the outside, from sill to head (m), clipped to top. Uprights are [u, width] (m
  * along the opening from its centre); a window has evenly spaced glazing bars, a span its mullions. */
@@ -98,14 +104,23 @@ BUILDING_PARTS.push({ name: 'windows', build(ctx) {
   const mats = { frameMat: mat('#f8f6f1', { roughness: 0.6, name: 'win-frame' }), glassMat: mat('#a9cbe0', { transparent: true, opacity: 0.32, roughness: 0.05, metalness: 0.1 }), trim: wallMats[1] };
   const out = [];
   const info = windowInfo(fi);   // in the order of the floor's window openings
-  openings(fi).filter(o => o.kind === 'window').forEach((o, k) => {
-    if (gapReplaced(fi, o.i)) return;   // a glazed span draws it
-    const { sill, head } = gapHeight(fi, o.i), top = cutaway ? Math.min(1.1, head) : head;
-    // evenly spaced uprights, about 40 cm apart
+  // (evenly spaced uprights, about 40 cm apart)
+  const glaze = (o, normal, sill, head) => {
     const gw = o.width - 2 * WIN_FRAME, panes = Math.max(2, Math.round(gw / 0.4)), ups = [];
     for (let p = 1; p < panes; p++) ups.push([-o.width / 2 + WIN_FRAME + gw * p / panes, WIN_BAR]);
-    win_glaze(out, o, info[k].normal, win_setback(o), sill, head, top, cutaway, mats, ups, true);
+    win_glaze(out, o, normal, win_setback(o), sill, head, cutaway ? Math.min(1.1, head) : head, cutaway, mats, ups, true);
+  };
+  openings(fi).filter(o => o.kind === 'window').forEach((o, k) => {
+    if (gapReplaced(fi, o.i)) return;   // a glazed span draws it
+    const { sill, head } = gapHeight(fi, o.i);
+    glaze(o, info[k].normal, sill, head);
   });
+  // a bay window: built along x at the origin, then turned and moved onto its wall
+  for (const b of bayWalls(fi).wins) {
+    const n = out.length;
+    glaze(Object.assign({}, b, { x: 0, z: 0, along: 'x' }), [0, b.s], b.sill, b.head);
+    for (const m of out.slice(n)) { m.position.applyAxisAngle(new THREE.Vector3(0, 1, 0), b.phi); m.position.x += b.x; m.position.z += b.z; m.rotation.y = b.phi; }
+  }
   // glazed spans: mullions as wide as the frame, no board (the threshold is floorGroup's)
   glazedInfo(fi).forEach((w, k) => {
     const o = glazedSpans(fi)[k], top = cutaway ? Math.min(1.1, o.head) : o.head;
@@ -113,4 +128,4 @@ BUILDING_PARTS.push({ name: 'windows', build(ctx) {
   });
   return out;
 } });
-V3.windowInfo = windowInfo; V3.glazedInfo = glazedInfo;   // handles for automated checks (the daylight lane calls them directly)
+V3.windowInfo = windowInfo; V3.glazedInfo = glazedInfo; V3.bayInfo = bayInfo;   // handles for automated checks (the daylight lane calls them directly)

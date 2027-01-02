@@ -245,6 +245,9 @@ function openings(fi) {
  *                 stone surround w wide (shelf top at h), insert and hearth (parts/fireplace.js); 3D only.
  *                 A gap in the breast (its centre in the fixture) is its recess: no lintel, filled flush
  *                 with the breast face up to the ceiling (fireplaceRecess).
+ *   bayWalls      [{ a: [x, y], b: [x, y], t, sill, head, inset }] (cm): a wall t thick on the line a → b
+ *                 (a bay's angled side), its window sill to head, inset (or [from a, from b]) from its ends.
+ *                 3D and walking only (bayWalls); the plan is unchanged.
  * gapHeight(fi, i) → { sill, head } (m): the measured values, the head at least the sill + 0.3 and 0.3 m
  * and at most 2 cm under the ceiling, the sill clamped to [0, head − 0.15]; without data, a window
  * 0.85 / 2.1 m, anything else 0 / 2.1 m (the ceiling where that is lower). Lintels, sills, window frames
@@ -273,6 +276,26 @@ function glazedSpans(fi) {
 }
 /* Gap i of floor fi is replaced in 3D by a glazed span. */
 const gapReplaced = (fi, i) => glazedSpans(fi).some(s => s.replaces.includes(i));
+/* Floor fi's bay walls: wins, their windows (glazedSpans' shape, phi their rotation.y, s the room's side on
+ * local z, jamb the wall beside the window at b), and walls, F.walls plus each bay wall's pieces [[quad]]
+ * (plan cm) up to the window and from it (ring.win), which the walls, trim and cornice follow. Cached. */
+const BAYS = new Map();
+function bayWalls(fi) {
+  if (BAYS.has(fi)) return BAYS.get(fi);
+  const F = PLAN[fi], rings = [], wins = [];
+  (F.bayWalls || []).forEach((w, k) => {
+    const [ax, ay] = w.a, dx = w.b[0] - ax, dy = w.b[1] - ay, L = Math.hypot(dx, dy), h = w.t / 2, [i0, i1] = [].concat(w.inset, w.inset);
+    const at = (t, v) => [ax + (dx * t - dy * v) / L, ay + (dy * t + dx * v) / L], quad = (t0, t1) => [[...at(t0, -h), ...at(t1, -h), ...at(t1, h), ...at(t0, h)]];
+    const mid = (i0 + L - i1) / 2, [x, z] = toWorldXZ(fi, ...at(mid, 0)), head = Math.min(w.head / 100, F.ceil / 100 - 0.02);
+    const b = { i: 'bay' + k, x, z, width: (L - i0 - i1) / 100, depth: w.t / 100, sill: Math.max(0, Math.min(w.sill / 100, head - 0.15)), head, phi: Math.atan2(-dy, dx),
+      s: F.areas.some(a => a.k !== 'outdoor' && pointInPoly(...at(mid, 30), a.p)) ? 1 : -1, jamb: quad(L - i1, L)[0] };
+    rings.push(quad(0, i0), Object.assign(quad(i0, L), { win: b })); wins.push(b);
+  });
+  const out = { wins, walls: rings.length ? F.walls.concat(rings) : F.walls };
+  BAYS.set(fi, out);
+  return out;
+}
+const wallRings = fi => bayWalls(fi).walls;
 /* The frame of fireplace fixture p (a flat outline) on floor F: its long side is along the wall, the room
  * where an area is, the back the wall face (marched to from its front in 1 cm steps at both ends, then
  * bisected to the face; else its far side). k the axis along, c across, s the sign out into the room;
@@ -375,11 +398,13 @@ function floorGroup(fi, cutaway, light, exporting = false) {
   }
   // walls: warm light faces, the cut top in the plan's wall ink
   const wallMats = [mat(!light && isDark() ? '#4a4038' : '#2f2924', { roughness: 0.9 }), mat('#efebe4', { roughness: 0.92 })];
-  for (const g of F.walls) {
-    const sh = new THREE.Shape(shapeFrom(g[0], fi));
+  for (const g of wallRings(fi)) {
+    const sh = new THREE.Shape(shapeFrom(g[0], fi)), b = g.win;
     for (const hole of g.slice(1)) sh.holes.push(new THREE.Path(shapeFrom(hole, fi)));
-    const m = new THREE.Mesh(new THREE.ExtrudeGeometry(sh, { depth: wallH, bevelEnabled: false }), wallMats);
-    m.rotation.x = -Math.PI / 2; m.castShadow = m.receiveShadow = true; grp.add(m);
+    const wall = (y, h, ms = wallMats[1], s = sh) => { if (h < 0.005) return; const m = new THREE.Mesh(new THREE.ExtrudeGeometry(s, { depth: h, bevelEnabled: false }), ms); m.rotation.x = -Math.PI / 2; m.position.y = y; m.castShadow = m.receiveShadow = true; grp.add(m); };
+    // a bay window's piece: under its sill, its jamb at b, over its head
+    if (!b) wall(0, wallH, wallMats);
+    else { wall(0, Math.min(b.sill, wallH)); wall(b.sill, Math.min(b.head, wallH) - b.sill, undefined, new THREE.Shape(shapeFrom(b.jamb, fi))); if (!cutaway) wall(b.head, F.ceil / 100 - b.head); }
   }
   // lintels and sills in wall openings (the windows part adds the frames and glass)
   F.gaps.forEach(([gx, gy, gw, gh, win], i) => {
@@ -1057,4 +1082,4 @@ function disposeExport(root) { disposeGroup(root); }
 
 // handles for automated checks
 Object.assign(V3, { shownBox, exportScene, disposeExport, rugCacheSize: () => RUG_TEX.size, roomViewpoint, roomList, walkable, floorWalk, walkRoute, nearestStand, openStart, placeWalker, WALK, cell, tone3d, neutral3d, muted3d, EYE, floorElev, isRug,
-  openings, gapHeight, glazedSpans, gapReplaced, fireplaceRecess, parts: BUILDING_PARTS, furnitureOverrides: FURNITURE_OVERRIDES, lightingHooks: LIGHTING_HOOKS });
+  openings, gapHeight, glazedSpans, gapReplaced, bayWalls, wallRings, fireplaceRecess, parts: BUILDING_PARTS, furnitureOverrides: FURNITURE_OVERRIDES, lightingHooks: LIGHTING_HOOKS });

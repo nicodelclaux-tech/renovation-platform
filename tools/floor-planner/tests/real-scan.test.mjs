@@ -562,3 +562,110 @@ export async function noTrimSteps() {
   assert(!steps.length, `${steps.length} steps: ${[...new Set(steps)].slice(0, 10).join('; ')}`);
   assert.equal(errors.join('\n'), '', 'page errors');
 }
+
+// Ground floor finishing, Task 2: the bay's angled sides (F.bayWalls) are walls with a window in each.
+
+/* Each Ground bay wall from the data: centre line a → b (plan cm), unit d along it, n out of the room
+ * (away from the floor's living area), and the window's middle (t cm along). */
+const bays = page => page.evaluate(() => {
+  const F = planner.plan[1];
+  return (F.bayWalls || []).map(w => {
+    const L = Math.hypot(w.b[0] - w.a[0], w.b[1] - w.a[1]), d = [(w.b[0] - w.a[0]) / L, (w.b[1] - w.a[1]) / L], [i0, i1] = [].concat(w.inset, w.inset);
+    let n = [-d[1], d[0]];
+    const t = (i0 + L - i1) / 2, m = [w.a[0] + d[0] * t, w.a[1] + d[1] * t];
+    if (planner.v3.cell(1, m[0] - n[0] * 30, m[1] - n[1] * 30) !== 2) n = [-n[0], -n[1]];
+    return { w, L, d, n, m };
+  });
+});
+
+// 25. From 40 cm inside the room, a ray out square across each diagonal at 0.3 m meets wall (opaque,
+//     within 2 cm of the room face) and one at 1.5 m (10 cm off the window's middle: its upright) glass.
+export async function bayDiagonalsSolid() {
+  const { page, errors } = await open();
+  const B = await bays(page);
+  assert.equal(B.length, 2, 'Ground bayWalls');
+  const hits = await withBuilding(page, 1, (meshes, F, B) => B.flatMap(({ w, d, n, m }) => [0.3, 1.5].map(y => {
+    const o = F.origin, x = m[0] - n[0] * 40 + d[0] * 10, z = m[1] - n[1] * 40 + d[1] * 10;
+    const h = new THREE.Raycaster(new THREE.Vector3((o[0] + x) / 100, y, (o[1] + z) / 100), new THREE.Vector3(n[0], 0, n[1]), 0, 1).intersectObjects(meshes, false)[0];
+    return h && { at: +(h.distance * 100 - 40 + w.t / 2).toFixed(1), glass: !!h.object.material.transparent };
+  })), B);
+  B.forEach((_, k) => {
+    const [low, high] = hits.slice(2 * k, 2 * k + 2);
+    assert(low && !low.glass && Math.abs(low.at) < 2, `bay wall ${k} at 0.3 m: ${JSON.stringify(low)}`);
+    assert(high && high.glass, `bay wall ${k} glass at 1.5 m: ${JSON.stringify(high)}`);
+  });
+  // its glass (the daylight's window list) faces into the room, from 0.6 m to 2.95 m
+  const info = await page.evaluate(() => planner.v3.bayInfo(1));
+  info.forEach((w, k) => assert(w.normal[0] * -B[k].n[0] + w.normal[1] * -B[k].n[1] > 0.999 && Math.abs(w.y0 - 0.6) < 1e-6 && Math.abs(w.y1 - 2.95) < 1e-6, `bay glass ${k}: ${JSON.stringify(w)}`));
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 26. A walker stepping out across each diagonal (from 40 cm inside to 40 cm outside, at the window and
+//     near each end) is stopped, and cannot stand on the wall line.
+export async function bayDiagonalsBlockWalk() {
+  const { page, errors } = await open();
+  const B = await bays(page);
+  assert.equal(B.length, 2, 'Ground bayWalls');
+  const r = await page.evaluate(B => {
+    const V = planner.v3, wk = V.walkable(1), out = [];
+    for (const { w, L, d, n } of B) for (const t of [20, L / 2, L - 20]) {
+      const p = [w.a[0] + d[0] * t, w.a[1] + d[1] * t], at = s => ({ x: p[0] + n[0] * s, y: p[1] + n[1] * s });
+      let q = at(-40);
+      for (let k = 0; k < 40; k++) q = wk.move(q, { x: q.x + n[0] * 2, y: q.y + n[1] * 2 }, 0);
+      out.push({ t: Math.round(t), past: (q.x - p[0]) * n[0] + (q.y - p[1]) * n[1], stand: wk.canStand(p[0], p[1], 0) });
+    }
+    return out;
+  }, B);
+  for (const s of r) assert(s.past < 0 && !s.stand, 'walked through the bay wall: ' + JSON.stringify(s));
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 27. Go-to-room still reaches the front reception (Ground area 0) from every other room, and every
+//     glide is the one it was before the bay walls (they are removed and put back).
+export async function goToFrontReceptionStillWorks() {
+  const { page, errors } = await open();
+  const probe = () => page.evaluate(() => {
+    const V = planner.v3, wk = V.walkable(1), rooms = V.roomList(1).filter(r => !r.outdoor);
+    const vps = rooms.map(r => [V.roomViewpoint(1, r.i), r.poly, r.i]).filter(v => v[0]), routes = [];
+    const front = vps.find(v => planner.plan[1].labels[v[2]].area === 0);
+    let toFront = 0;
+    for (const [a] of vps) for (const [b, poly] of vps) if (a !== b) {
+      const r = V.walkRoute(wk, a, V.openStart(wk, b, poly) || b);
+      routes.push(r); if (front && b === front[0] && r) toFront++;
+    }
+    return { routes: JSON.stringify(routes), toFront, others: vps.length - 1, has: !!planner.plan[1].bayWalls };
+  });
+  const present = await probe();
+  await page.evaluate(() => { const F = planner.plan[1]; window.__bay = F.bayWalls; delete F.bayWalls; });
+  const removed = await probe();
+  await page.evaluate(() => { planner.plan[1].bayWalls = window.__bay; });
+  assert(present.has, 'Ground has bayWalls');
+  assert(present.others >= 1 && present.toFront === present.others, `routes to the front reception: ${present.toFront} of ${present.others}`);
+  assert.equal(present.routes, removed.routes, 'glides');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}
+
+// 28. Floors 0, 2, 3 and 4 have no bay walls: their wall rings are the plan's own, and their building
+//     meshes hash the same with Ground's bayWalls removed.
+export async function otherFloorsIdentical() {
+  const { page, errors } = await open();
+  const hash = () => page.evaluate(() => {
+    const V = planner.v3, root = V.exportScene(), out = [];
+    root.updateMatrixWorld(true);
+    root.children.forEach((fl, fi) => {
+      if (fi === 1) return;
+      let h = 0; const v = new THREE.Vector3();
+      fl.traverse(o => { if (!o.isMesh) return; const p = o.geometry.attributes.position; for (let i = 0; i < p.count; i++) { v.fromBufferAttribute(p, i).applyMatrix4(o.matrixWorld); h = (h * 31 + Math.round(v.x * 1e3) * 7 + Math.round(v.y * 1e3) * 13 + Math.round(v.z * 1e3) * 17) % 1e9; } });
+      out.push([fi, h, V.wallRings(fi) === planner.plan[fi].walls, !!planner.plan[fi].bayWalls]);
+    });
+    V.disposeExport(root);
+    return out;
+  });
+  const present = await hash().catch(e => String(e));
+  await page.evaluate(() => { const F = planner.plan[1]; window.__bay = F.bayWalls; delete F.bayWalls; });
+  const removed = await hash().catch(e => String(e));
+  await page.evaluate(() => { planner.plan[1].bayWalls = window.__bay; });
+  assert(Array.isArray(present) && present.every(r => r[2] && !r[3]), 'own wall rings, no bayWalls: ' + JSON.stringify(present));
+  assert.equal(JSON.stringify(present), JSON.stringify(removed), 'mesh hashes');
+  assert.equal(errors.join('\n'), '', 'page errors');
+}

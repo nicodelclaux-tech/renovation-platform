@@ -4,7 +4,7 @@
   const ceil_PROFILE = [[0, 0.08], [0.015, 0.065], [0.065, 0.015], [0.08, 0]];
 
   const ceil_inGap = (F, x, y, grow = 0) => F.gaps.some(([gx, gy, w, h]) => x > gx - grow && x < gx + w + grow && y > gy - grow && y < gy + h + grow);
-  const ceil_inWall = (F, x, y) => F.walls.some(g => pointInPoly(x, y, g[0]) && !g.slice(1).some(h => pointInPoly(x, y, h)));
+  const ceil_inWall = (fi, x, y) => wallRings(fi).some(g => pointInPoly(x, y, g[0]) && !g.slice(1).some(h => pointInPoly(x, y, h)));
   const ceil_inRoom = (F, x, y) => F.areas.some(a => a.k !== 'outdoor' && pointInPoly(x, y, a.p));
 
   /* What is indoors on floor fi, on a grid of CELL cm. The traced areas stop short of the fitted joinery
@@ -23,7 +23,7 @@
       if (i < 0 || j < 0 || i >= W || j >= H || seen[j * W + i]) return;
       const x = at(i), y = at(j);
       // openings and joinery grown a little: the tracing leaves 1 cm slits between some and their walls
-      if (ceil_inGap(F, x, y, 2) || ceil_inWall(F, x, y) || ceil_inRoom(F, x, y) || inJoinery(x, y)) { seen[j * W + i] = 2; return; }
+      if (ceil_inGap(F, x, y, 2) || ceil_inWall(fi, x, y) || ceil_inRoom(F, x, y) || inJoinery(x, y)) { seen[j * W + i] = 2; return; }
       seen[j * W + i] = 1; queue.push(i, j);
     };
     for (let i = 0; i < W; i++) { visit(i, 0); visit(i, H - 1); }
@@ -71,8 +71,8 @@
    * ring that are both kept share a mitre vector (a.m, b.m). */
   const ceil_runs = fi => {
     const F = PLAN[fi], indoor = ceil_indoors(fi).has, lintels = ceil_lintels(fi);
-    const rings = [...F.walls.flat(), ...lintels.map(([x, y, w, h]) => [x, y, x + w, y, x + w, y + h, x, y + h])];
-    const solid = (x, y) => lintels.some(([gx, gy, w, h]) => x > gx && x < gx + w && y > gy && y < gy + h) || ceil_inWall(F, x, y);
+    const rings = [...wallRings(fi).flat(), ...lintels.map(([x, y, w, h]) => [x, y, x + w, y, x + w, y + h, x, y + h])];
+    const solid = (x, y) => lintels.some(([gx, gy, w, h]) => x > gx && x < gx + w && y > gy && y < gy + h) || ceil_inWall(fi, x, y);
     const runs = [];
     for (const p of rings) {
       const edges = [];

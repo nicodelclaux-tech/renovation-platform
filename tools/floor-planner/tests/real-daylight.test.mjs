@@ -173,9 +173,10 @@ export async function patchesOnEveryFloor() {
     await rebuilt(page);
     const r = await page.evaluate(f => {
       let verts = 0; planner.v3.building.traverse(o => { if (o.material && o.material.name === 'day_patch') verts += o.geometry.attributes.position.count; });
-      // windows a glazed span replaces are lit as the span, which gets a patch of its own
+      // windows a glazed span replaces are lit as the span, which gets a patch of its own; so does
+      // each bay wall's window (F.bayWalls)
       const wins = planner.plan[f].gaps.map((g, i) => [g, i]).filter(([g, i]) => g[4] === 1 && !planner.v3.gapReplaced(f, i)).map(([, i]) => i);
-      return { patches: verts / 12, wins, spans: planner.v3.glazedSpans(f).length };   // a patch is 4 triangles (both windings)
+      return { patches: verts / 12, wins, spans: planner.v3.glazedSpans(f).length + (planner.plan[f].bayWalls || []).length };   // a patch is 4 triangles (both windings)
     }, f);
     const exterior = r.wins.filter(i => !(INTERNAL[f] || []).includes(i)).length + r.spans;
     assert(exterior >= 1, `floor ${f} has an exterior window`);

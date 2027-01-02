@@ -39,7 +39,7 @@ function day_side(fi, o, p, m) {
  * floor patch starts). Positions, heights and normals come from windowInfo(fi) (the windows lane)
  * when it is there, otherwise from openings(fi). Internal windows (indoor on both sides, no outdoor)
  * let no daylight in and are left out, whichever the source. Windows a glazed span replaces are left out
- * too, and the spans (glazedInfo, the windows lane) are added after the windows. Cached per floor. */
+ * too, and the spans and bay windows (glazedInfo, bayInfo: the windows lane) are added after the windows. Cached per floor. */
 const DAY_WINS = new Map();
 function day_windows(fi) {
   if (DAY_WINS.has(fi)) return DAY_WINS.get(fi);
@@ -56,7 +56,7 @@ function day_windows(fi) {
     const [nx, nz] = w.normal;
     out.push(Object.assign({}, w, { face: [o.x + nx * o.depth / 2, o.z + nz * o.depth / 2] }));
   });
-  if (typeof glazedInfo === 'function') for (const w of glazedInfo(fi)) out.push(Object.assign({}, w));
+  if (typeof glazedInfo === 'function') for (const w of glazedInfo(fi).concat(bayInfo(fi))) out.push(Object.assign({}, w));
   DAY_WINS.set(fi, out);
   return out;
 }

@@ -94,6 +94,18 @@ export async function glassRecessed() {
       const ops = V.openings(fi);
       for (const m of out) {
         if (m.userData.win !== 'frame' && m.userData.win !== 'bar') continue;
+        // a bay window's (F.bayWalls) across its wall's local z, through the turn
+        const bw = V.bayWalls(fi).wins.find(w => w.i === m.userData.op);
+        if (bw) {
+          m.updateMatrixWorld(true);
+          const p = m.geometry.attributes.position, v = new THREE.Vector3(), s = Math.sin(bw.phi), c = Math.cos(bw.phi);
+          for (let i = 0; i < p.count; i++) {
+            v.fromBufferAttribute(p, i).applyMatrix4(m.matrixWorld);
+            const a = (v.x - bw.x) * s + (v.z - bw.z) * c;
+            if (Math.abs(a) > bw.depth / 2 + 1e-6) { bad.push(`floor ${fi} ${bw.i} ${m.userData.win}: ${(a * 100).toFixed(1)} cm, wall ±${(bw.depth * 50).toFixed(1)}`); break; }
+          }
+          continue;
+        }
         // a window's pieces carry its gap index, a glazed span's its span id
         const o = typeof m.userData.op === 'number' ? ops[m.userData.op] : V.glazedSpans(fi).find(s => s.i === m.userData.op), b = new THREE.Box3().setFromObject(m), a = o.along === 'x' ? 'z' : 'x';
         const lo = b.min[a] - o[a], hi = b.max[a] - o[a];

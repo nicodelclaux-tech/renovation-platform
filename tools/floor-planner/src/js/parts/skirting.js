@@ -21,7 +21,7 @@
     const gaps = F.gaps.map((g, i) => !gapReplaced(fi, i) && [...(fireplaceRecess(fi, i) || g.slice(0, 4)), ...g.slice(4), gapHeight(fi, i).head * 100]).filter(Boolean)
       .concat((F.glazedSpans || []).map(s => { const [a, b] = rail && s.fill || [s.x0, s.x1]; return [a, s.y - s.depth / 2, b - a, s.depth, 0, Infinity]; }));
     const recesses = F.gaps.map((_, i) => fireplaceRecess(fi, i)).filter(Boolean);
-    const inWall = (x, y) => F.walls.some(g => g.filter(r => pointInPoly(x, y, r)).length % 2 === 1) || inGap(recesses, x, y);
+    const walls = wallRings(fi), inWall = (x, y) => walls.some(g => g.filter(r => pointInPoly(x, y, r)).length % 2 === 1) || inGap(recesses, x, y);
     // some fixtures (WC pans, basins) are cut out of the room polygons: those count as room too
     const rooms = F.areas.concat(F.fixtures.filter(p => {
       let x = 0, y = 0; for (let i = 0; i < p.length; i += 2) { x += p[i]; y += p[i + 1]; }
@@ -53,7 +53,8 @@
       }
       return spans;
     };
-    for (const group of F.walls) group.forEach((ring, ri) => {
+    // (no rail over a bay window)
+    for (const group of walls) if (!(rail && group.win)) group.forEach((ring, ri) => {
       const pts = [];
       for (let i = 0; i < ring.length; i += 2) {
         const p = [ring[i], ring[i + 1]], q = pts[pts.length - 1];
