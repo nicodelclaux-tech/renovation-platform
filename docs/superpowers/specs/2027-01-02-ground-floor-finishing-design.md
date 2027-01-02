@@ -30,6 +30,8 @@ Extend the per-floor-key approach already used: new optional keys, documented in
 - **Dado rail.** Use the `dadoRail` key (cm). It applies to `hall` areas only.
 - **Downstand.** Use `downstands: [[x1, y1, x2, y2, soffitCm]]`. It is 3D only and sits above head height, so walk is unaffected.
 
+## Added by the owner
+- Remove Ground gaps 14 and 15, the fireplace-wall doors, which don't exist in the real house. Gap 16 becomes 14. Walk changes only along that wall.
+
 ## Out of scope
-- The two door leaves on the fireplace wall (gaps 14 and 15). Removing them changes plan gaps and walk routes.
 - Other floors, finishes and colours.
